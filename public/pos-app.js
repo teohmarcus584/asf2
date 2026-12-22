@@ -18760,7 +18760,7 @@ document.addEventListener('DOMContentLoaded', function() {
     }
     const savedSession = currentEmployee ? savePosAuthSession(currentEmployee) : null;
     writeNavHandoff('to_dashboard', savedSession);
-    let dashUrl = '/dashboard.html?from=pos#from=pos';
+    let dashUrl = './dashboard.html?from=pos#from=pos';
     try {
       const target = new URL('dashboard.html', window.location.href);
       target.search = 'from=pos';
