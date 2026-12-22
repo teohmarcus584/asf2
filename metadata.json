@@ -1,0 +1,6 @@
+{
+  "name": "POS System & Store Inventory",
+  "description": "Point of sale system with store-scoped inventory, stock management, and Supabase sync.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

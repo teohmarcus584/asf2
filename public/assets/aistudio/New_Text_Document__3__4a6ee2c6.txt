@@ -1,0 +1,2503 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <title>Sales Dashboard · IRS Reporting</title>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { font-family: 'Inter', sans-serif; background: #f4f6fa; padding: 0 0 40px; color: #1a2634; }
+        .dashboard-container { width: 100%; padding: 0 20px; }
+        @media (min-width: 1400px) { .dashboard-container { padding: 0 40px; } }
+        
+        .pull-to-refresh {
+            position: relative;
+            overflow: hidden;
+            padding-top: 0;
+            transition: padding-top 0.3s ease;
+        }
+        .pull-to-refresh .pull-indicator {
+            position: absolute;
+            top: -60px;
+            left: 0;
+            right: 0;
+            height: 60px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 0.9rem;
+            color: #6c86a3;
+            background: transparent;
+            transition: top 0.3s ease;
+        }
+        .pull-to-refresh.pulling .pull-indicator { top: 0; }
+        .pull-to-refresh.refreshing .pull-indicator { top: 0; }
+        .pull-to-refresh .pull-indicator .spinner {
+            display: none;
+            width: 24px;
+            height: 24px;
+            border: 3px solid #eef2f8;
+            border-top: 3px solid #2b6e9e;
+            border-radius: 50%;
+            animation: spin 0.8s linear infinite;
+            margin-right: 12px;
+        }
+        .pull-to-refresh.refreshing .pull-indicator .spinner { display: block; }
+        .pull-to-refresh .pull-indicator .icon {
+            font-size: 1.5rem;
+            margin-right: 8px;
+            transition: transform 0.3s ease;
+        }
+        .pull-to-refresh.pulling .pull-indicator .icon { transform: rotate(180deg); }
+        
+        .app-header {
+            background: white; padding: 12px 20px; border-bottom: 1px solid #eef2f8;
+            display: grid;
+            grid-template-columns: 1fr auto 1fr;
+            align-items: center;
+            position: sticky; top: 0; z-index: 10;
+            backdrop-filter: blur(8px);
+            background: rgba(255,255,255,0.96);
+            margin-bottom: 24px;
+        }
+        .refresh-icon {
+            justify-self: start;
+            background: #f0f3f9; border: none; width: 48px; height: 48px; border-radius: 30px;
+            font-size: 1.6rem; cursor: pointer; display: flex; align-items: center; justify-content: center;
+            transition: 0.2s;
+            position: relative;
+        }
+        .refresh-icon:hover { background: #e4e9f2; }
+        .refresh-icon .badge-dot {
+            position: absolute;
+            top: 4px;
+            right: 4px;
+            width: 10px;
+            height: 10px;
+            background: #10b981;
+            border-radius: 50%;
+            border: 2px solid white;
+            display: none;
+        }
+        .refresh-icon .badge-dot.active { display: block; }
+        .refresh-icon .badge-dot.loading { background: #f59e0b; animation: pulse-dot 1s ease-in-out infinite; }
+        @keyframes pulse-dot { 0%, 100% { opacity: 1; } 50% { opacity: 0.3; } }
+        @keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
+        
+        .store-selector-btn {
+            justify-self: end;
+            background: white;
+            border: 1px solid #e2e8f0;
+            padding: 10px 20px;
+            border-radius: 50px;
+            font-weight: 600;
+            font-size: 0.9rem;
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            box-shadow: 0 2px 6px rgba(0,0,0,0.05);
+            transition: 0.15s;
+            color: #1a2c42;
+        }
+        .store-selector-btn:hover {
+            background: #f8fafc;
+            transform: translateY(-1px);
+            box-shadow: 0 4px 10px rgba(0,0,0,0.08);
+        }
+        .store-selector-btn:active { transform: translateY(1px); }
+        .store-name-display { font-weight: 700; max-width: 160px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        
+        .date-control {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            background: #f0f3f9;
+            border-radius: 60px;
+            padding: 4px 8px;
+            margin: 0 auto;
+        }
+        .arrow-btn {
+            background: transparent; border: none; font-size: 1.4rem; cursor: pointer;
+            width: 44px; height: 44px; border-radius: 40px; display: flex; align-items: center;
+            justify-content: center; color: #2c3e66; transition: 0.2s;
+        }
+        .arrow-btn:hover:not(:disabled) { background: #e2e8f0; }
+        .arrow-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+        .date-trigger-btn {
+            background: white; border: none; padding: 10px 24px; border-radius: 50px;
+            font-weight: 700; font-size: 1rem; cursor: pointer; display: flex;
+            align-items: center; gap: 8px; box-shadow: 0 2px 6px rgba(0,0,0,0.05);
+            transition: 0.15s;
+        }
+        .date-trigger-btn:hover {
+            background: #f8fafc;
+            transform: translateY(-1px);
+        }
+        .chart-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 18px; flex-wrap: wrap; gap: 12px; }
+        .toggle-group { display: flex; background: #f0f3f9; border-radius: 50px; padding: 4px; }
+        .toggle-btn { padding: 8px 20px; border: none; border-radius: 40px; font-weight: 600; font-size: 0.8rem; cursor: pointer; background: transparent; transition: 0.2s; }
+        .toggle-btn:hover:not(.active) { background: #e4e9f2; }
+        .toggle-btn.active { background: #1e4668; color: white; }
+        .kpi-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 16px; margin-bottom: 28px; }
+        .kpi-card { background: white; border-radius: 32px; padding: 20px 16px; border: 1px solid #eef2f8; }
+        .kpi-label { font-size: 0.9rem; font-weight: 700; color: #4a627a; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 4px; }
+        .kpi-label .store-badge {
+            font-size: 0.65rem;
+            font-weight: 600;
+            background: #eef2ff;
+            padding: 2px 12px;
+            border-radius: 40px;
+            color: #2b6e9e;
+            white-space: nowrap;
+        }
+        .kpi-value { font-size: 2.4rem; font-weight: 800; color: #1a2c42; margin-top: 12px; }
+        .payment-breakdown { display: flex; flex-wrap: wrap; gap: 16px; margin-top: 16px; }
+        .payment-item { flex: 1; text-align: center; background: #f9fbfd; border-radius: 28px; padding: 14px 8px; }
+        .payment-method { font-size: 0.85rem; font-weight: 700; color: #596f8f; }
+        .payment-amount { font-weight: 800; font-size: 1.2rem; margin-top: 6px; }
+        .section-card { background: white; border-radius: 32px; padding: 20px 18px; margin-bottom: 28px; border: 1px solid #eef2f8; }
+        .section-title { font-weight: 800; font-size: 1.2rem; margin-bottom: 18px; border-left: 5px solid #2b6e9e; padding-left: 14px; }
+        .staff-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; flex-wrap: wrap; gap: 12px; }
+        .download-report-btn { background: #2b6e9e; color: white; border: none; border-radius: 40px; padding: 8px 18px; font-weight: 600; font-size: 0.85rem; cursor: pointer; display: flex; align-items: center; gap: 6px; transition: 0.2s; }
+        .download-report-btn:hover { background: #1e5a85; transform: scale(1.02); }
+        .note { font-size: 0.7rem; color: #6c86a3; margin-top: 8px; text-align: right; font-style: italic; }
+        .mini-table { width: 100%; font-size: 0.9rem; border-collapse: collapse; }
+        .mini-table th, .mini-table td { padding: 14px 8px; text-align: left; border-bottom: 1px solid #ecf0f5; }
+        .badge { background: #eef2ff; border-radius: 40px; padding: 4px 10px; font-size: 0.75rem; font-weight: 600; display: inline-block; margin-top: 4px; }
+        .badge-free { background: #fef3c7; color: #92400e; border-radius: 40px; padding: 4px 10px; font-size: 0.7rem; font-weight: 600; display: inline-block; margin-left: 6px; }
+        .badge-paid { background: #d1fae5; color: #065f46; border-radius: 40px; padding: 4px 10px; font-size: 0.7rem; font-weight: 600; display: inline-block; margin-left: 6px; }
+        .error-toast { background: #fee2e2; border-radius: 28px; padding: 14px 18px; margin-bottom: 20px; color: #b91c1c; font-size: 0.9rem; border-left: 5px solid #b91c1c; display: none; }
+        .success-toast { background: #d1fae5; border-radius: 28px; padding: 14px 18px; margin-bottom: 20px; color: #065f46; font-size: 0.9rem; border-left: 5px solid #10b981; display: none; }
+        canvas { max-height: 260px; width: 100%; margin-top: 8px; }
+        .refresh-spin { animation: spin 0.6s linear infinite; }
+        .modal-overlay { position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.4); backdrop-filter: blur(3px); z-index: 1000; display: flex; align-items: flex-end; justify-content: center; visibility: hidden; opacity: 0; transition: 0.2s; }
+        .modal-overlay.active { visibility: visible; opacity: 1; }
+        .modal-bottom { background: white; width: 100%; max-width: 520px; border-radius: 32px 32px 0 0; padding: 24px 20px 32px; transform: translateY(100%); transition: transform 0.25s ease-out; max-height: 85vh; overflow-y: auto; }
+        .active .modal-bottom { transform: translateY(0); }
+        .modal-title { font-weight: 700; font-size: 1.3rem; margin-bottom: 20px; text-align: center; }
+        .store-option, .preset-option { background: #f8fafd; padding: 16px 18px; margin-bottom: 12px; border-radius: 60px; font-weight: 600; font-size: 1rem; text-align: center; cursor: pointer; border: 1px solid #eef2f8; transition: 0.2s; }
+        .store-option:hover, .preset-option:hover { background: #eef2ff; border-color: #2b6e9e; }
+        .close-modal { margin-top: 20px; background: none; border: 1px solid #cfdfed; padding: 14px; border-radius: 60px; width: 100%; font-weight: 600; cursor: pointer; }
+        .date-range-custom { margin-top: 16px; display: flex; gap: 12px; flex-wrap: wrap; }
+        .date-range-custom input { flex: 1; padding: 12px; border-radius: 30px; border: 1px solid #dce3ec; font-size: 0.9rem; }
+        .apply-custom { background: #1e4668; color: white; border: none; border-radius: 40px; padding: 12px 18px; font-weight: 600; cursor: pointer; }
+        .divider { height: 1px; background: #eef2f8; margin: 20px 0; }
+        .employee-select { width: 100%; padding: 14px; border-radius: 40px; border: 1px solid #dce3ec; margin: 12px 0 8px; font-size: 1rem; background: white; }
+        .generate-btn { background: #2b6e9e; color: white; border: none; border-radius: 60px; padding: 14px; width: 100%; font-weight: 700; font-size: 1rem; margin-top: 16px; cursor: pointer; }
+        .generate-btn:hover { background: #1e5a85; }
+        .loading-toast { position: fixed; bottom: 20px; left: 20px; background: #1e4668; color: white; padding: 10px 20px; border-radius: 40px; z-index: 2000; font-size: 0.9rem; }
+        .data-freshness {
+            font-size: 0.7rem;
+            color: #6c86a3;
+            padding: 4px 12px;
+            background: #f0f3f9;
+            border-radius: 40px;
+            display: inline-block;
+        }
+        .data-freshness.fresh { background: #d1fae5; color: #065f46; }
+        .data-freshness.loading { background: #fef3c7; color: #92400e; animation: pulse-dot 1s ease-in-out infinite; }
+        .date-range-display {
+            font-size: 0.8rem;
+            color: #4a627a;
+            padding: 6px 16px;
+            background: #f0f3f9;
+            border-radius: 40px;
+            display: inline-block;
+            margin-top: 4px;
+        }
+        .date-range-display span { font-weight: 700; color: #1a2c42; }
+        .monthly-breakdown { display: none; background: white; border-radius: 32px; padding: 20px 18px; margin-bottom: 28px; border: 1px solid #eef2f8; }
+        .monthly-breakdown.visible { display: block; }
+        .monthly-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 12px; margin-top: 12px; }
+        .month-card { background: #f8fafd; border-radius: 20px; padding: 14px 12px; text-align: center; border: 1px solid #eef2f8; transition: 0.2s; }
+        .month-card:hover:not(.month-empty) { background: #eef2ff; border-color: #2b6e9e; transform: translateY(-2px); }
+        .month-card.month-empty { opacity: 0.5; cursor: default; }
+        .month-card.month-empty:hover { transform: none !important; background: #f8fafd !important; border-color: #eef2f8 !important; }
+        .month-name { font-weight: 700; font-size: 0.85rem; color: #4a627a; margin-bottom: 6px; }
+        .month-total { font-weight: 800; font-size: 1.2rem; color: #1a2c42; }
+        .month-highlight { background: #d1fae5; border-color: #10b981; }
+        .month-highlight .month-total { color: #065f46; }
+        .loading-month { background: #f8fafd; border-radius: 20px; padding: 14px 12px; text-align: center; border: 1px solid #eef2f8; opacity: 0.6; }
+        .loading-month .skeleton-text { height: 20px; background: #e9edf2; border-radius: 4px; margin: 4px 0; animation: pulse 1.5s ease-in-out infinite; }
+        @keyframes pulse { 0% { opacity: 0.6; } 50% { opacity: 1; } 100% { opacity: 0.6; } }
+        .irs-badge { background: #b85c1a; color: white; padding: 2px 12px; border-radius: 40px; font-size: 0.7rem; font-weight: 700; }
+        .irs-total-display { background: #f0f3f9; border-radius: 16px; padding: 12px 16px; margin-bottom: 12px; font-size: 0.9rem; }
+        .irs-total-display strong { color: #b85c1a; }
+        
+        .store-option-trigger {
+            background: #f8fafd;
+            padding: 14px 18px;
+            border-radius: 60px;
+            margin-top: 12px;
+            cursor: pointer;
+            border: 1px solid #eef2f8;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            transition: 0.2s;
+            user-select: none;
+        }
+        .store-option-trigger:hover {
+            background: #eef2ff;
+            border-color: #2b6e9e;
+        }
+        .store-selector-panel {
+            display: none;
+            background: white;
+            border-radius: 28px;
+            padding: 8px;
+            margin-top: 8px;
+            border: 1px solid #eef2f8;
+            box-shadow: 0 4px 16px rgba(0,0,0,0.1);
+            overflow: hidden;
+        }
+        .store-selector-panel.open { display: block; }
+        .irs-store-item {
+            padding: 12px 16px;
+            cursor: pointer;
+            border-radius: 40px;
+            transition: 0.15s;
+            font-weight: 500;
+        }
+        .irs-store-item:hover { background: #eef2ff; }
+        .irs-store-item.selected { background: #eef2ff; border: 1px solid #2b6e9e; }
+        .discount-note { background: #fef3c7; padding: 8px 16px; border-radius: 12px; font-size: 0.8rem; color: #92400e; margin-top: 8px; }
+        
+        .receipt-block { background: white; border-radius: 24px; padding: 24px 28px; margin-bottom: 28px; border: 1px solid #e9edf2; break-inside: avoid; }
+        .receipt-title { font-size: 18px; font-weight: 700; border-left: 5px solid #b85c1a; padding-left: 16px; margin-bottom: 20px; }
+        .receipt-meta { display: flex; flex-wrap: wrap; gap: 28px; background: #f8fafd; padding: 14px 20px; border-radius: 20px; margin-bottom: 24px; font-size: 13px; }
+        .receipt-meta strong { display: block; font-weight: 700; color: #b85c1a; }
+        .items-table { width: 100%; border-collapse: collapse; margin: 20px 0; font-size: 13px; }
+        .items-table th { background: #eef2fa; padding: 12px; text-align: left; font-weight: 700; }
+        .items-table td { padding: 10px 12px; border-bottom: 1px solid #e9edf2; }
+        .discount-row td { color: #b85c1a; font-style: italic; font-weight: 600; }
+        .total-line { text-align: right; margin-top: 16px; font-weight: 800; font-size: 16px; padding-top: 12px; border-top: 2px solid #e2e8f0; }
+        .refund-badge { background: #fee2e2; color: #b91c1c; padding: 2px 10px; border-radius: 30px; font-size: 11px; margin-left: 12px; }
+        .grand-total { margin-top: 28px; text-align: right; font-weight: 800; font-size: 20px; background: #f8fafd; padding: 16px 24px; border-radius: 20px; color: #b85c1a; }
+        .count-badge { background: #eef2fa; border-radius: 40px; padding: 4px 16px; font-size: 12px; display: inline-block; margin-top: 8px; }
+        .view-mode-selector { display: flex; gap: 8px; align-items: center; margin-left: 16px; }
+        .view-mode-selector select { padding: 6px 12px; border-radius: 40px; border: 1px solid #dce3ec; font-size: 0.8rem; background: white; }
+        .view-mode-selector label { font-size: 0.8rem; color: #4a627a; font-weight: 600; }
+
+        .store-breakdown {
+            display: none;
+            background: white;
+            border-radius: 32px;
+            padding: 20px 18px;
+            margin-bottom: 28px;
+            border: 1px solid #eef2f8;
+        }
+        .store-breakdown.visible { display: block; }
+        .store-breakdown-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+            gap: 16px;
+            margin-top: 12px;
+        }
+        .store-card {
+            background: #f8fafd;
+            border-radius: 20px;
+            padding: 16px 18px;
+            border: 1px solid #eef2f8;
+            transition: 0.2s;
+            cursor: pointer;
+        }
+        .store-card:hover {
+            background: #eef2ff;
+            border-color: #2b6e9e;
+            transform: translateY(-2px);
+            box-shadow: 0 4px 12px rgba(43, 110, 158, 0.15);
+        }
+        .store-card:active { transform: scale(0.97); }
+        .store-card-name { font-weight: 700; font-size: 1rem; color: #1a2c42; margin-bottom: 4px; }
+        .store-card-sales { font-weight: 800; font-size: 1.4rem; color: #2b6e9e; }
+        .store-card-txns { font-size: 0.75rem; color: #6c86a3; margin-top: 2px; }
+        .store-card .store-icon { font-size: 1.2rem; margin-right: 6px; }
+        .store-breakdown-title {
+            font-weight: 800;
+            font-size: 1.1rem;
+            padding-left: 14px;
+            margin-bottom: 6px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 12px;
+        }
+        .store-breakdown-title .title-left { border-left: 5px solid #b85c1a; padding-left: 14px; }
+        .store-breakdown-title .title-total {
+            background: #eef2ff;
+            padding: 6px 18px;
+            border-radius: 40px;
+            font-size: 0.85rem;
+            color: #1a2c42;
+            border: 1px solid #2b6e9e;
+            white-space: nowrap;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            flex-wrap: wrap;
+            cursor: pointer;
+            transition: 0.2s;
+        }
+        .store-breakdown-title .title-total:hover {
+            background: #dbe4f0;
+            border-color: #1a3a5a;
+            transform: scale(1.02);
+        }
+        .store-breakdown-title .title-total:active { transform: scale(0.97); }
+        .store-breakdown-title .title-total strong { color: #b85c1a; }
+        .store-breakdown-title .title-total .compare-badge {
+            font-size: 0.7rem;
+            font-weight: 700;
+            padding: 2px 10px;
+            border-radius: 30px;
+            display: inline-block;
+        }
+        .store-breakdown-title .title-total .compare-badge.up { background: #d1fae5; color: #065f46; }
+        .store-breakdown-title .title-total .compare-badge.down { background: #fee2e2; color: #b91c1c; }
+        .store-breakdown-title .title-total .compare-badge.flat { background: #f0f3f9; color: #6c86a3; }
+        .store-breakdown-title .title-total .prev-total { font-size: 0.65rem; font-weight: 400; color: #6c86a3; }
+        .store-breakdown-title .title-total .click-hint-total { font-size: 0.6rem; color: #6c86a3; opacity: 0.6; margin-left: 4px; }
+        .store-breakdown-sub { font-size: 0.8rem; color: #6c86a3; margin-left: 19px; margin-bottom: 12px; }
+        .comparison-badge {
+            display: inline-block;
+            font-size: 0.7rem;
+            font-weight: 700;
+            padding: 2px 10px;
+            border-radius: 30px;
+            margin-left: 6px;
+        }
+        .comparison-up { background: #d1fae5; color: #065f46; }
+        .comparison-down { background: #fee2e2; color: #b91c1c; }
+        .comparison-flat { background: #f0f3f9; color: #6c86a3; }
+        .store-card .card-compare { font-size: 0.7rem; margin-top: 4px; }
+        .store-card .click-hint { font-size: 0.6rem; color: #6c86a3; opacity: 0.6; margin-top: 6px; text-align: center; }
+        
+        .progress-container { width: 100%; background: #eef2f8; border-radius: 20px; height: 6px; margin: 8px 0 4px; overflow: hidden; }
+        .progress-bar { height: 100%; background: #2b6e9e; border-radius: 20px; width: 0%; transition: width 0.3s ease; }
+        .fetch-progress { font-size: 0.7rem; color: #6c86a3; text-align: center; }
+    </style>
+</head>
+<body>
+<div class="app-header">
+    <button class="refresh-icon" id="headerRefreshBtn">
+        ⟳
+        <span class="badge-dot" id="cacheBadge"></span>
+    </button>
+    <div class="date-control">
+        <button class="arrow-btn" id="leftArrowBtn">←</button>
+        <button class="date-trigger-btn" id="dateTriggerBtn">📅 <span class="date-range-label" id="dateRangeLabel">Today</span></button>
+        <button class="arrow-btn" id="rightArrowBtn">→</button>
+    </div>
+    <button class="store-selector-btn" id="storeSelectorBtn">
+        <span>🏬</span>
+        <span class="store-name-display" id="storeNameDisplay">All Stores</span>
+        <span>▼</span>
+    </button>
+</div>
+<div class="dashboard-container pull-to-refresh" id="pullToRefresh">
+    <div class="pull-indicator" id="pullIndicator">
+        <span class="spinner"></span>
+        <span class="icon">⬇</span>
+        <span class="text" id="pullText">Pull down to refresh</span>
+    </div>
+    <div id="errorMsg" class="error-toast"></div>
+    <div id="successMsg" class="success-toast"></div>
+    <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 16px;">
+        <span class="data-freshness" id="dataFreshness">Loading...</span>
+        <span class="date-range-display">📊 Showing: <span id="displayDateRange">Today</span></span>
+    </div>
+    
+    <div id="fetchProgressContainer" style="display: none; margin-bottom: 16px;">
+        <div class="progress-container"><div class="progress-bar" id="fetchProgressBar"></div></div>
+        <div class="fetch-progress" id="fetchProgressText">Loading data...</div>
+    </div>
+
+    <div class="monthly-breakdown" id="monthlyBreakdown">
+        <div class="section-title" style="border-left: 5px solid #10b981; padding-left: 14px;">📆 Monthly Sales Breakdown</div>
+        <div class="monthly-subtitle" style="font-size:0.8rem; color:#6c86a3; margin-bottom:12px;">* Click a month to view details</div>
+        <div class="monthly-grid" id="monthlyGrid">
+            <div class="loading-month"><div class="skeleton-text"></div><div class="skeleton-text" style="width:60%;"></div></div>
+            <div class="loading-month"><div class="skeleton-text"></div><div class="skeleton-text" style="width:60%;"></div></div>
+            <div class="loading-month"><div class="skeleton-text"></div><div class="skeleton-text" style="width:60%;"></div></div>
+            <div class="loading-month"><div class="skeleton-text"></div><div class="skeleton-text" style="width:60%;"></div></div>
+        </div>
+    </div>
+
+    <div class="store-breakdown" id="storeBreakdown">
+        <div class="store-breakdown-title">
+            <span class="title-left">🏪 Store Sales Breakdown</span>
+            <span class="title-total" id="storeBreakdownTotal" title="Click to view All Stores">
+                📊 TOTAL: <strong>RM 0.00</strong>
+                <span class="compare-badge">—</span>
+                <span class="prev-total"></span>
+                <span class="click-hint-total">↩️ All Stores</span>
+            </span>
+        </div>
+        <div class="store-breakdown-sub">Click any store card to filter by that store</div>
+        <div class="store-breakdown-grid" id="storeBreakdownGrid"></div>
+    </div>
+
+    <div class="kpi-grid">
+        <div class="kpi-card">
+            <div class="kpi-label">
+                TOTAL SALES (RM)
+                <span class="store-badge" id="storeBadge">🏢 All Stores</span>
+            </div>
+            <div class="kpi-value" id="totalSales"><div class="skeleton kpi-skeleton"></div></div>
+        </div>
+        <div class="kpi-card"><div class="kpi-label">TRANSACTIONS</div><div class="kpi-value" id="txnCount"><div class="skeleton kpi-skeleton"></div></div></div>
+        <div class="kpi-card"><div class="kpi-label">ITEMS SOLD</div><div class="kpi-value" id="itemsSold"><div class="skeleton kpi-skeleton"></div></div></div>
+        <div class="kpi-card"><div class="kpi-label">AVG. TICKET</div><div class="kpi-value" id="avgTicket"><div class="skeleton kpi-skeleton"></div></div></div>
+    </div>
+
+    <div class="section-card">
+        <div class="staff-header">
+            <div class="section-title" style="margin-bottom:0; border-left: none;">👥 Staff Sales Summary</div>
+            <div style="display: flex; gap: 12px; flex-wrap: wrap;">
+                <button class="download-report-btn" id="downloadReportBtn">📎 Download Sales Report</button>
+                <button class="download-report-btn" id="receiptPdfBtn" style="background:#b85c1a;">🧾 IRS Receipts PDF</button>
+            </div>
+        </div>
+        <div id="staffSalesList"><div class="skeleton staff-skeleton"></div><div class="skeleton staff-skeleton"></div><div class="skeleton staff-skeleton"></div></div>
+    </div>
+
+    <div class="section-card">
+        <div class="section-title">💵 Payment Breakdown</div>
+        <div class="payment-breakdown">
+            <div class="payment-item"><div class="payment-method">Cash</div><div class="payment-amount" id="cashAmount">—</div></div>
+            <div class="payment-item"><div class="payment-method">Card</div><div class="payment-amount" id="cardAmount">—</div></div>
+            <div class="payment-item"><div class="payment-method">Alipay</div><div class="payment-amount" id="alipayAmount">—</div></div>
+            <div class="payment-item"><div class="payment-method">TnG</div><div class="payment-amount" id="otherAmount">—</div></div>
+            <div class="payment-item"><div class="payment-method">Refunds</div><div class="payment-amount" id="refundAmount">—</div></div>
+        </div>
+    </div>
+
+    <div class="section-card">
+        <div class="chart-header">
+            <div class="section-title" style="margin-bottom:0; border-left: none;">📈 Sales Trend</div>
+            <div style="display: flex; align-items: center; gap: 12px; flex-wrap: wrap;">
+                <div class="view-mode-selector">
+                    <label for="viewModeSelect">View:</label>
+                    <select id="viewModeSelect">
+                        <option value="daily">Daily</option>
+                        <option value="hourly" selected>Hourly</option>
+                    </select>
+                </div>
+                <div class="toggle-group" id="chartToggleGroup">
+                    <button class="toggle-btn active" data-chart-type="line">Line</button>
+                    <button class="toggle-btn" data-chart-type="bar">Bar</button>
+                </div>
+            </div>
+        </div>
+        <canvas id="trendChart"></canvas>
+    </div>
+    
+    <div class="section-card">
+        <div class="section-title" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px;">
+            <span style="border-left: 5px solid #2b6e9e; padding-left: 14px;">🏆 Product Sales Breakdown</span>
+            <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
+                <select id="sortProductListSelect" style="padding: 6px 12px; border-radius: 40px; border: 1px solid #dce3ec; font-size: 0.8rem; background: white;">
+                    <option value="revenue">Sort by Revenue (High to Low)</option>
+                    <option value="quantity">Sort by Quantity (High to Low)</option>
+                    <option value="name">Sort by Name (A-Z)</option>
+                    <option value="revenue_quantity">Sort by Revenue then Quantity</option>
+                </select>
+                <button id="downloadFullProductListBtn" class="download-report-btn" style="background: #2c5a2e; font-size: 0.8rem; padding: 6px 16px;">
+                    📥 Download
+                </button>
+            </div>
+        </div>
+        <div id="productTotalWarning" class="missing-warning" style="display:none;"></div>
+        <div id="productTotalSuccess" class="success-warning" style="display:none;"></div>
+        <div id="productsList"><div class="skeleton product-skeleton"></div><div class="skeleton product-skeleton"></div><div class="skeleton product-skeleton"></div></div>
+        <div class="note">* 🎁 = Free item (Buy X Free Y promotion). 💰 = Paid item.</div>
+    </div>
+    
+    <div class="section-card">
+        <div class="section-title">📊 Sales by Category</div>
+        <div id="categorySalesList"><div class="skeleton product-skeleton"></div><div class="skeleton product-skeleton"></div></div>
+        <div class="note">* Category totals reflect discounted revenue. Free items counted in quantity but not revenue.</div>
+    </div>
+</div>
+
+<!-- Store Modal -->
+<div id="storeModal" class="modal-overlay">
+    <div class="modal-bottom">
+        <div class="modal-title">🏬 Select Store</div>
+        <div id="storeListContainer">
+            <div style="text-align:center; padding:12px; color:#6c86a3;">Loading stores...</div>
+        </div>
+        <button class="close-modal" id="closeStoreModal">Cancel</button>
+    </div>
+</div>
+
+<!-- Date Modal -->
+<div id="dateModal" class="modal-overlay">
+    <div class="modal-bottom">
+        <div class="modal-title">📅 Select Range</div>
+        <div class="preset-option" data-preset="today">Today</div>
+        <div class="preset-option" data-preset="week">This Week</div>
+        <div class="preset-option" data-preset="month">This Month</div>
+        <div class="preset-option" data-preset="lastmonth">Last Month</div>
+        <div class="preset-option" data-preset="year">This Year</div>
+        <div class="preset-option" data-preset="lastyear">Last Year</div>
+        <div class="divider"></div>
+        <div class="preset-option" data-preset="custom">📆 Custom</div>
+        <div id="customDateRange" style="display: none;">
+            <div class="date-range-custom">
+                <input type="date" id="customFromDate">
+                <input type="date" id="customToDate">
+                <button class="apply-custom" id="applyCustomBtn">Apply</button>
+            </div>
+        </div>
+        <button class="close-modal" id="closeDateModal">Close</button>
+    </div>
+</div>
+
+<!-- IRS Receipts Modal -->
+<div id="irsReceiptModal" class="modal-overlay">
+    <div class="modal-bottom">
+        <div class="modal-title">🏦 IRS Reporting Receipts <span class="irs-badge">from irs_reporting table</span></div>
+        <div class="irs-total-display">📊 Total for selected range: <strong id="irsTableTotal">Loading...</strong></div>
+        <div class="preset-option" data-irs-preset="today">Today</div>
+        <div class="preset-option" data-irs-preset="week">This Week</div>
+        <div class="preset-option" data-irs-preset="month">This Month</div>
+        <div class="preset-option" data-irs-preset="year" style="background:#eef2ff; border-color:#2b6e9e;">📆 This Year (2026)</div>
+        <div class="preset-option" data-irs-preset="lastyear">Last Year (2025)</div>
+        <div class="divider"></div>
+        <div class="preset-option" data-irs-preset="custom">📆 Custom Range</div>
+        <div id="irsCustomRange" style="display: none;">
+            <div class="date-range-custom">
+                <input type="date" id="irsFromDate">
+                <input type="date" id="irsToDate">
+            </div>
+        </div>
+        <div class="store-option-trigger" id="irsStoreOptionTrigger">
+            <span>🏬 Store: <span id="irsStoreLabel">All Stores</span></span>
+            <span>▼</span>
+        </div>
+        <div id="irsStoreSelectorPanel" class="store-selector-panel">
+            <div data-irs-store="all" class="irs-store-item selected">🏢 All Stores</div>
+        </div>
+        <select id="irsEmployeeSelect" class="employee-select">
+            <option value="all">👥 All Employees</option>
+        </select>
+        <div class="discount-note">⭐ Shows discount row (Customer Points Discount) when applicable</div>
+        <button id="generateIrsPdfBtn" class="generate-btn">📄 Generate IRS PDF</button>
+        <button class="close-modal" id="closeIrsModal">Cancel</button>
+    </div>
+</div>
+
+<script>
+// ==================== SUPABASE CONFIG ====================
+const SUPABASE_URL = "https://zhtfjvqmxbzeuukcinky.supabase.co";
+const SUPABASE_ANON_KEY = "sb_publishable__pnqMq2EqdelKoPdT4ELqw_Ds2u8HkI";
+
+const supabaseClient = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+console.log('✅ Dashboard using Supabase');
+
+// ==================== GLOBAL STATE ====================
+let currentStore = "all";
+let currentStoreDisplay = "All Stores";
+let currentFrom = "", currentTo = "";
+let currentPresetType = "day";
+let currentDayDate = null;
+let currentChartType = "line";
+let currentViewMode = "hourly";
+let allEmployeesList = [];
+let allStoresList = [];
+let productCategoryMap = {};
+let rawReceiptsData = [];
+let trendChart = null;
+let lastChartResponseData = null;
+let isDataLoaded = false;
+let refreshInProgress = false;
+
+// IRS state
+let currentIrsStore = "all";
+let currentIrsStoreName = "All Stores";
+let currentIrsPreset = "year";
+let irsFromDate = "", irsToDate = "";
+
+const STORE_BADGE_NAMES = { 'all': '🏢 All Stores' };
+
+// ==================== ✅ CORE HELPERS — THE FIX ====================
+
+// ✅ The critical fix — determines who is credited for a sale
+function getCreditName(r) {
+    const sp  = (r.sales_person_name || '').trim();
+    const emp = (r.employee_name || '').trim();
+    const isBad = v => !v || v.toLowerCase() === 'unknown' || v === 'N/A' || v === '—';
+    if (!isBad(sp))  return sp;
+    if (!isBad(emp)) return emp;
+    return 'Unassigned';
+}
+
+// ✅ Filter out refunds AND refunded originals
+function getCleanSales(receipts) {
+    if (!Array.isArray(receipts)) return [];
+    return receipts.filter(r => {
+        const total = parseFloat(r.total) || 0;
+        if (total < 0) return false;
+        if (r.refunded === true) return false;
+        return true;
+    });
+}
+
+// ==================== FETCH STORES ====================
+async function fetchStores(forceRefresh = false) {
+    try {
+        const cached = localStorage.getItem('dashboard_cachedStores');
+        if (cached && !forceRefresh) {
+            const { timestamp, data } = JSON.parse(cached);
+            if (Date.now() - timestamp < 60000) {
+                allStoresList = data;
+                updateStoreBadgeNames();
+                return allStoresList;
+            }
+        }
+        
+        const { data, error } = await supabaseClient
+            .from('stores')
+            .select('*')
+            .eq('is_active', true)
+            .order('name');
+        
+        if (error) throw error;
+        
+        allStoresList = data || [];
+        
+        localStorage.setItem('dashboard_cachedStores', JSON.stringify({
+            timestamp: Date.now(),
+            data: allStoresList
+        }));
+        
+        updateStoreBadgeNames();
+        return allStoresList;
+    } catch (err) {
+        console.error('fetchStores error:', err);
+        if (allStoresList.length === 0) {
+            const cached = localStorage.getItem('dashboard_cachedStores');
+            if (cached) {
+                try {
+                    const { data } = JSON.parse(cached);
+                    if (data && data.length > 0) {
+                        allStoresList = data;
+                        updateStoreBadgeNames();
+                        return allStoresList;
+                    }
+                } catch(e) {}
+            }
+        }
+        return allStoresList;
+    }
+}
+
+function updateStoreBadgeNames() {
+    allStoresList.forEach(store => {
+        const emoji = getStoreEmoji(store.store_id);
+        STORE_BADGE_NAMES[store.store_id] = `${emoji} ${store.name}`;
+    });
+}
+
+function getStoreEmoji(storeId) {
+    const emojiMap = { 'queens': '🏬', 'sunshine': '☀️', 'gurney_paragon': '🏛️' };
+    return emojiMap[storeId] || '🏪';
+}
+
+function getStoreDisplay(storeId) {
+    if (storeId === 'all') return 'All Stores';
+    const store = allStoresList.find(s => s.store_id === storeId);
+    if (store) {
+        const emoji = getStoreEmoji(storeId);
+        return `${emoji} ${store.name}`;
+    }
+    return storeId;
+}
+
+function populateStoreModal() {
+    const container = document.getElementById('storeListContainer');
+    if (!container) return;
+    
+    let html = `<div class="store-option" data-store="all" data-name="All Stores">🏢 All Stores (Combined)</div>`;
+    
+    allStoresList.forEach(store => {
+        const emoji = getStoreEmoji(store.store_id);
+        html += `<div class="store-option" data-store="${store.store_id}" data-name="${store.name}">${emoji} ${store.name}</div>`;
+    });
+    
+    container.innerHTML = html;
+    
+    document.querySelectorAll('#storeListContainer .store-option').forEach(opt => {
+        opt.addEventListener('click', () => {
+            selectStore(opt.dataset.store, opt.dataset.name || opt.dataset.store);
+        });
+    });
+}
+
+function populateIrsStoreSelector() {
+    const container = document.getElementById('irsStoreSelectorPanel');
+    if (!container) return;
+    
+    let html = `<div data-irs-store="all" class="irs-store-item selected">🏢 All Stores</div>`;
+    
+    allStoresList.forEach(store => {
+        const emoji = getStoreEmoji(store.store_id);
+        html += `<div data-irs-store="${store.store_id}" class="irs-store-item">${emoji} ${store.name}</div>`;
+    });
+    
+    container.innerHTML = html;
+    
+    container.querySelectorAll('.irs-store-item').forEach(el => {
+        el.addEventListener('click', function(e) {
+            e.stopPropagation();
+            const storeVal = this.getAttribute('data-irs-store');
+            const storeName = storeVal === 'all' ? 'All Stores' : getStoreDisplay(storeVal);
+            currentIrsStore = storeVal;
+            currentIrsStoreName = storeName;
+            const label = document.getElementById('irsStoreLabel');
+            if (label) label.innerText = storeName;
+            
+            container.querySelectorAll('.irs-store-item').forEach(item => item.classList.remove('selected'));
+            this.classList.add('selected');
+            container.classList.remove('open');
+        });
+    });
+}
+
+// ==================== HELPER FUNCTIONS ====================
+function getTodayYMD() {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+}
+const TODAY_YMD = getTodayYMD();
+
+function formatYMD(date) {
+    return `${date.getFullYear()}-${String(date.getMonth()+1).padStart(2,'0')}-${String(date.getDate()).padStart(2,'0')}`;
+}
+
+function parseYMD(ymd) {
+    const [year, month, day] = ymd.split('-').map(Number);
+    return new Date(year, month - 1, day);
+}
+
+function formatMYR(v) { return `RM ${(v || 0).toFixed(2)}`; }
+function formatNumber(v) { return (parseInt(v) || 0).toLocaleString(); }
+function isFutureDate(ymd) { return ymd > TODAY_YMD; }
+function isTodayDate(ymd) { return ymd === TODAY_YMD; }
+
+function escapeHtml(s) { 
+    if (!s) return ''; 
+    return s.replace(/[&<>]/g, m => m === '&' ? '&amp;' : m === '<' ? '&lt;' : m === '>' ? '&gt;' : '');
+}
+
+function getWeekStart(d) { 
+    let nd = new Date(d); 
+    const day = nd.getDay(); 
+    const diff = (day === 0 ? -6 : 1 - day); 
+    nd.setDate(nd.getDate() + diff); 
+    return nd; 
+}
+
+// ==================== FETCH WITH PAGINATION ====================
+async function fetchAllPaginated(table, queryBuilder, pageSize = 1000, progressCallback = null) {
+    let allData = [];
+    let page = 0;
+    let hasMore = true;
+    let totalCount = null;
+    
+    try {
+        const countQuery = supabaseClient.from(table).select('*', { count: 'exact', head: true });
+        const { count, error: countError } = await countQuery;
+        if (!countError && count !== null) totalCount = count;
+    } catch (e) {
+        console.warn('Could not get total count, will fetch until empty:', e);
+    }
+    
+    while (hasMore) {
+        const from = page * pageSize;
+        const to = from + pageSize - 1;
+        
+        let query = queryBuilder(supabaseClient, page, pageSize);
+        query = query.range(from, to);
+        
+        const { data, error } = await query;
+        
+        if (error) {
+            console.error(`Error fetching page ${page}:`, error);
+            break;
+        }
+        
+        if (!data || data.length === 0) { hasMore = false; break; }
+        
+        allData = allData.concat(data);
+        page++;
+        
+        if (progressCallback) {
+            const loaded = allData.length;
+            const total = totalCount || (page * pageSize);
+            const percentage = Math.min(100, Math.round((loaded / total) * 100));
+            progressCallback({ loaded, total, percentage, page });
+        }
+        
+        if (data.length < pageSize) hasMore = false;
+        if (allData.length > 100000) { console.warn('Safety limit reached'); hasMore = false; }
+    }
+    
+    return allData;
+}
+
+async function fetchReceipts(store, from, to, isYearly = false) {
+    try {
+        if (isYearly && (currentPresetType === 'year' || currentPresetType === 'lastyear')) {
+            const progressContainer = document.getElementById('fetchProgressContainer');
+            const progressBar = document.getElementById('fetchProgressBar');
+            const progressText = document.getElementById('fetchProgressText');
+            if (progressContainer) progressContainer.style.display = 'block';
+            
+            const allData = await fetchAllPaginated(
+                'transactions',
+                (client, page, limit) => {
+                    let query = client.from('transactions').select('*').order('timestamp', { ascending: false });
+                    if (store && store !== 'all') query = query.eq('store', store);
+                    if (from) {
+                        const fromDate = new Date(from + 'T00:00:00+08:00');
+                        query = query.gte('timestamp', fromDate.toISOString());
+                    }
+                    if (to) {
+                        const toDate = new Date(to + 'T23:59:59+08:00');
+                        query = query.lte('timestamp', toDate.toISOString());
+                    }
+                    return query;
+                },
+                1000,
+                (progress) => {
+                    if (progressBar) progressBar.style.width = progress.percentage + '%';
+                    if (progressText) progressText.textContent = `Loading ${progress.loaded.toLocaleString()} receipts (${progress.percentage}%)...`;
+                }
+            );
+            
+            if (progressContainer) progressContainer.style.display = 'none';
+            if (progressBar) progressBar.style.width = '0%';
+            return allData;
+        }
+        
+        let query = supabaseClient.from('transactions').select('*').order('timestamp', { ascending: false });
+        if (store && store !== 'all') query = query.eq('store', store);
+        if (from) {
+            const fromDate = new Date(from + 'T00:00:00+08:00');
+            query = query.gte('timestamp', fromDate.toISOString());
+        }
+        if (to) {
+            const toDate = new Date(to + 'T23:59:59+08:00');
+            query = query.lte('timestamp', toDate.toISOString());
+        }
+        const { data, error } = await query;
+        if (error) throw error;
+        return data || [];
+    } catch (err) {
+        console.error('fetchReceipts error:', err);
+        return [];
+    }
+}
+
+async function fetchStoreReceipts(store, from, to) {
+    try {
+        const isLargeRange = currentPresetType === 'year' || currentPresetType === 'lastyear' || currentPresetType === 'month';
+        
+        if (isLargeRange) {
+            return await fetchAllPaginated(
+                'transactions',
+                (client, page, limit) => {
+                    let query = client.from('transactions').select('*').order('timestamp', { ascending: false });
+                    if (store && store !== 'all') query = query.eq('store', store);
+                    if (from) {
+                        const fromDate = new Date(from + 'T00:00:00+08:00');
+                        query = query.gte('timestamp', fromDate.toISOString());
+                    }
+                    if (to) {
+                        const toDate = new Date(to + 'T23:59:59+08:00');
+                        query = query.lte('timestamp', toDate.toISOString());
+                    }
+                    return query;
+                },
+                1000
+            );
+        }
+        
+        let query = supabaseClient.from('transactions').select('*').order('timestamp', { ascending: false });
+        if (store && store !== 'all') query = query.eq('store', store);
+        if (from) {
+            const fromDate = new Date(from + 'T00:00:00+08:00');
+            query = query.gte('timestamp', fromDate.toISOString());
+        }
+        if (to) {
+            const toDate = new Date(to + 'T23:59:59+08:00');
+            query = query.lte('timestamp', toDate.toISOString());
+        }
+        const { data, error } = await query;
+        if (error) throw error;
+        return data || [];
+    } catch (err) {
+        console.error(`fetchStoreReceipts error for ${store}:`, err);
+        return [];
+    }
+}
+
+async function fetchIrsTableTotal(from, to) {
+    try {
+        const allData = await fetchAllPaginated(
+            'irs_reporting',
+            (client, page, limit) => {
+                let query = client.from('irs_reporting').select('total');
+                if (from) {
+                    const fromDate = new Date(from + 'T00:00:00+08:00');
+                    query = query.gte('timestamp', fromDate.toISOString());
+                }
+                if (to) {
+                    const toDate = new Date(to + 'T23:59:59+08:00');
+                    query = query.lte('timestamp', toDate.toISOString());
+                }
+                return query;
+            },
+            1000
+        );
+        
+        let total = 0;
+        if (allData) allData.forEach(row => { total += parseFloat(row.total) || 0; });
+        return total;
+    } catch (err) {
+        console.error('fetchIrsTableTotal error:', err);
+        return 0;
+    }
+}
+
+async function fetchIrsReceipts(store, from, to) {
+    try {
+        return await fetchAllPaginated(
+            'irs_reporting',
+            (client, page, limit) => {
+                let query = client.from('irs_reporting').select('*').order('timestamp', { ascending: false });
+                if (store && store !== 'all') query = query.eq('store', store);
+                if (from) {
+                    const fromDate = new Date(from + 'T00:00:00+08:00');
+                    query = query.gte('timestamp', fromDate.toISOString());
+                }
+                if (to) {
+                    const toDate = new Date(to + 'T23:59:59+08:00');
+                    query = query.lte('timestamp', toDate.toISOString());
+                }
+                return query;
+            },
+            1000
+        );
+    } catch (err) {
+        console.error('fetchIrsReceipts error:', err);
+        return [];
+    }
+}
+
+async function fetchEmployees() {
+    try {
+        const { data, error } = await supabaseClient.from('employees').select('*').order('name');
+        if (error) throw error;
+        return data || [];
+    } catch (err) {
+        console.error('fetchEmployees error:', err);
+        return [];
+    }
+}
+
+async function loadProductCategoryMap(store) {
+    try {
+        const { data, error } = await supabaseClient.from('products').select('id, category').order('name');
+        if (error) throw error;
+        const map = {};
+        (data || []).forEach(p => { map[p.id] = p.category || 'Uncategorized'; });
+        return map;
+    } catch (err) {
+        console.error('loadProductCategoryMap error:', err);
+        return {};
+    }
+}
+
+// ==================== ✅ BUILD PRODUCT BREAKDOWN — FIXED ====================
+function buildProductBreakdownFromReceipts(receipts, categoryMap) {
+    const productMap = new Map();
+    let totalSalesFromProducts = 0, freeItemCount = 0, paidItemCount = 0, totalFreeItemValue = 0;
+    
+    // ✅ Use clean sales only (excludes refunds AND refunded originals)
+    const clean = getCleanSales(receipts);
+    
+    clean.forEach(receipt => {
+        let items = receipt.items || [];
+        if (typeof items === 'string') {
+            try { items = JSON.parse(items); } catch(e) { items = []; }
+        }
+        if (!Array.isArray(items)) items = [];
+        
+        items.forEach(item => {
+            const id = String(item.id || item.product_id || 'unknown');
+            const name = item.name || item.item_name || 'Unknown Product';
+            const category = categoryMap[id] || item.category || 'Uncategorized';
+            
+            const freeQty = parseInt(item.free_quantity) || 0;
+            const totalQty = parseInt(item.quantity) || 0;
+            const paidQty = Math.max(0, totalQty - freeQty);
+            const unitPrice = parseFloat(item.price) || 0;
+            const itemTotal = parseFloat(item.total) || 0;
+            const isBuyXFreeY = freeQty > 0;
+            const paidRevenue = isBuyXFreeY ? (paidQty * unitPrice) : itemTotal;
+            
+            if (!productMap.has(id)) {
+                productMap.set(id, {
+                    id, name, category,
+                    totalQuantity: 0, paidQuantity: 0, freeQuantity: 0,
+                    totalRevenue: 0, paidRevenue: 0, freeRevenue: 0,
+                    unitPrice, isBuyXFreeY: false
+                });
+            }
+            const existing = productMap.get(id);
+            existing.totalQuantity += totalQty;
+            existing.paidQuantity += paidQty;
+            existing.freeQuantity += freeQty;
+            
+            if (isBuyXFreeY) {
+                existing.paidRevenue += paidRevenue;
+                existing.totalRevenue += paidRevenue;
+                existing.isBuyXFreeY = true;
+                totalSalesFromProducts += paidRevenue;
+                paidItemCount += paidQty;
+                freeItemCount += freeQty;
+                totalFreeItemValue += freeQty * unitPrice;
+            } else {
+                existing.paidRevenue += itemTotal;
+                existing.totalRevenue += itemTotal;
+                totalSalesFromProducts += itemTotal;
+                if (itemTotal === 0) {
+                    freeItemCount += totalQty;
+                    totalFreeItemValue += totalQty * unitPrice;
+                } else {
+                    paidItemCount += totalQty;
+                }
+            }
+        });
+    });
+    
+    return {
+        products: Array.from(productMap.values()),
+        totalSales: totalSalesFromProducts,
+        totalQuantity: Array.from(productMap.values()).reduce((sum, p) => sum + p.totalQuantity, 0),
+        paidItemCount, freeItemCount, totalFreeItemValue
+    };
+}
+
+// ==================== BUILD HOURLY CHART DATA ====================
+function buildHourlyChartData(receipts, fromDate, toDate) {
+    const isSingleDay = fromDate === toDate;
+    const hourlyData = {};
+    for (let h = 0; h < 24; h++) {
+        hourlyData[`${String(h).padStart(2,'0')}:00`] = 0;
+    }
+    receipts.forEach(rec => {
+        if (!rec.timestamp) return;
+        const date = new Date(rec.timestamp);
+        const dateStr = formatYMD(date);
+        if (isSingleDay && dateStr !== fromDate) return;
+        const hour = date.getHours();
+        const label = `${String(hour).padStart(2,'0')}:00`;
+        hourlyData[label] = (hourlyData[label] || 0) + (parseFloat(rec.total) || 0);
+    });
+    const labels = Object.keys(hourlyData).sort();
+    return { labels, data: labels.map(h => hourlyData[h]) };
+}
+
+// ==================== GET PREVIOUS PERIOD ====================
+function getPreviousPeriod(from, to) {
+    const fromDate = new Date(from + 'T00:00:00+08:00');
+    const toDate = new Date(to + 'T23:59:59+08:00');
+    
+    if (currentPresetType === 'day' || currentPresetType === 'week' || currentPresetType === 'month') {
+        const shiftToPreviousMonth = (date) => {
+            const year = date.getFullYear(), month = date.getMonth();
+            const lastDayOfPreviousMonth = new Date(year, month, 0).getDate();
+            return new Date(year, month - 1, Math.min(date.getDate(), lastDayOfPreviousMonth));
+        };
+        const prevFrom = shiftToPreviousMonth(fromDate);
+        const prevTo = shiftToPreviousMonth(toDate);
+        return { from: formatYMD(prevFrom), to: formatYMD(prevTo) };
+    }
+    
+    const durationDays = Math.floor((toDate - fromDate) / (1000 * 60 * 60 * 24)) + 1;
+    const prevFrom = new Date(fromDate);
+    prevFrom.setDate(prevFrom.getDate() - durationDays);
+    const prevTo = new Date(toDate);
+    prevTo.setDate(prevTo.getDate() - durationDays);
+    return { from: formatYMD(prevFrom), to: formatYMD(prevTo) };
+}
+
+// ==================== RENDER FUNCTIONS ====================
+function renderChartWithData(chartData) {
+    const ctx = document.getElementById('trendChart');
+    if (!ctx) return;
+    if (trendChart) trendChart.destroy();
+    
+    let labels = [], vals = [];
+    const viewMode = document.getElementById('viewModeSelect')?.value || 'daily';
+    const isHourly = viewMode === 'hourly';
+    
+    if (chartData && chartData.salesByDay) {
+        if (isHourly && currentPresetType === 'day') {
+            const hourlyData = buildHourlyChartData(getCleanSales(rawReceiptsData), currentFrom, currentTo);
+            labels = hourlyData.labels;
+            vals = hourlyData.data;
+        } else {
+            labels = chartData.salesByDay.labels;
+            vals = chartData.salesByDay.data;
+        }
+    }
+    
+    if (labels.length > 0) {
+        const isHourlyView = labels.length === 24 && labels.every(l => l.endsWith(':00'));
+        trendChart = new Chart(ctx.getContext('2d'), {
+            type: currentChartType,
+            data: { 
+                labels, 
+                datasets: [{ 
+                    label: isHourlyView ? 'Sales (RM) per Hour' : 'Sales (RM)', 
+                    data: vals, 
+                    borderColor: '#2b6e9e', 
+                    backgroundColor: currentChartType === 'bar' ? 'rgba(43,110,158,0.6)' : 'rgba(43,110,158,0.1)', 
+                    borderWidth: 2, tension: 0.3, fill: currentChartType !== 'bar',
+                    pointRadius: currentChartType === 'line' ? (isHourlyView ? 3 : 3) : 0 
+                }] 
+            },
+            options: { 
+                responsive: true, maintainAspectRatio: true,
+                plugins: { tooltip: { callbacks: { label: (ctx) => `RM ${ctx.raw.toFixed(2)}` } } },
+                scales: { x: { ticks: { maxTicksLimit: isHourlyView ? 24 : 20, maxRotation: 45, minRotation: 0 } } }
+            }
+        });
+    }
+}
+
+async function renderStoreBreakdown(from, to) {
+    const container = document.getElementById('storeBreakdown');
+    const grid = document.getElementById('storeBreakdownGrid');
+    const totalEl = document.getElementById('storeBreakdownTotal');
+    if (!container || !grid) return;
+    
+    const isMonthOrDay = currentPresetType === 'month' || currentPresetType === 'day' || currentPresetType === 'week';
+    if (!isMonthOrDay) { container.classList.remove('visible'); return; }
+    container.classList.add('visible');
+    
+    if (totalEl) {
+        totalEl.style.cursor = 'pointer';
+        totalEl.title = 'Click to view All Stores';
+        totalEl.addEventListener('click', function(e) {
+            e.stopPropagation();
+            if (currentStore !== 'all') selectStore('all', 'All Stores');
+            else showSuccess('Already viewing All Stores');
+        });
+    }
+    
+    try {
+        const stores = allStoresList.filter(s => s.is_active !== false).map(s => s.store_id);
+        if (stores.length === 0) {
+            grid.innerHTML = '<div style="padding:20px; color:#6c86a3; text-align:center;">No stores available</div>';
+            return;
+        }
+        
+        const prevPeriod = getPreviousPeriod(from, to);
+        const storeData = [];
+        let totalAllStores = 0, totalTxnsAll = 0, prevTotalAllStores = 0;
+        
+        for (const storeKey of stores) {
+            const [currentRaw, prevRaw] = await Promise.all([
+                fetchStoreReceipts(storeKey, from, to),
+                fetchStoreReceipts(storeKey, prevPeriod.from, prevPeriod.to)
+            ]);
+            // ✅ Use clean sales
+            const currentReceipts = getCleanSales(currentRaw);
+            const prevReceipts = getCleanSales(prevRaw);
+            const currentTotal = currentReceipts.reduce((sum, r) => sum + (parseFloat(r.total) || 0), 0);
+            const currentTxns = currentReceipts.length;
+            const prevTotal = prevReceipts.reduce((sum, r) => sum + (parseFloat(r.total) || 0), 0);
+            totalAllStores += currentTotal;
+            totalTxnsAll += currentTxns;
+            prevTotalAllStores += prevTotal;
+            storeData.push({ key: storeKey, name: getStoreDisplay(storeKey), currentTotal, currentTxns, prevTotal });
+        }
+        
+        storeData.sort((a, b) => b.currentTotal - a.currentTotal);
+        
+        let html = '';
+        storeData.forEach(store => {
+            const change = store.prevTotal > 0 ? ((store.currentTotal - store.prevTotal) / store.prevTotal * 100) : (store.currentTotal > 0 ? 100 : 0);
+            const isUp = change > 0, isFlat = Math.abs(change) < 0.01;
+            const changeClass = isFlat ? 'comparison-flat' : (isUp ? 'comparison-up' : 'comparison-down');
+            const changeSymbol = isFlat ? '➖' : (isUp ? '▲' : '▼');
+            const changeText = isFlat ? 'Flat' : `${Math.abs(change).toFixed(1)}%`;
+            
+            html += `
+                <div class="store-card" data-store="${store.key}" data-store-name="${store.name}">
+                    <div class="store-card-name">${store.name}</div>
+                    <div class="store-card-sales">${formatMYR(store.currentTotal)}</div>
+                    <div class="store-card-txns">${formatNumber(store.currentTxns)} transactions</div>
+                    <div class="card-compare">
+                        <span class="comparison-badge ${changeClass}">${changeSymbol} ${changeText} vs last month</span>
+                        <span style="font-size:0.65rem; color:#6c86a3; margin-left:4px;">(last month: ${formatMYR(store.prevTotal)})</span>
+                    </div>
+                    <div class="click-hint">👆 Click to view this store</div>
+                </div>
+            `;
+        });
+        grid.innerHTML = html;
+        
+        document.querySelectorAll('.store-card[data-store]').forEach(card => {
+            card.addEventListener('click', function() {
+                const storeKey = this.getAttribute('data-store');
+                if (storeKey) selectStore(storeKey, this.getAttribute('data-store-name'));
+            });
+        });
+        
+        if (totalEl) {
+            const totalChange = prevTotalAllStores > 0 ? ((totalAllStores - prevTotalAllStores) / prevTotalAllStores * 100) : (totalAllStores > 0 ? 100 : 0);
+            const totalIsUp = totalChange > 0, totalIsFlat = Math.abs(totalChange) < 0.01;
+            const totalChangeClass = totalIsFlat ? 'flat' : (totalIsUp ? 'up' : 'down');
+            const totalChangeSymbol = totalIsFlat ? '➖' : (totalIsUp ? '▲' : '▼');
+            const totalChangeText = totalIsFlat ? 'Flat' : `${Math.abs(totalChange).toFixed(1)}%`;
+            const prevTotalDisplay = prevTotalAllStores > 0 ? `(last month: ${formatMYR(prevTotalAllStores)})` : '';
+            
+            totalEl.innerHTML = `
+                📊 TOTAL: <strong>${formatMYR(totalAllStores)}</strong>
+                <span style="font-size:0.65rem; font-weight:400; color:#6c86a3;">(${formatNumber(totalTxnsAll)} txns)</span>
+                <span class="compare-badge ${totalChangeClass}">${totalChangeSymbol} ${totalChangeText}</span>
+                <span class="prev-total">${prevTotalDisplay}</span>
+                <span class="click-hint-total">↩️ All Stores</span>
+            `;
+        }
+    } catch (err) {
+        console.error('renderStoreBreakdown error:', err);
+        grid.innerHTML = '<div style="color: #b91c1c; padding: 12px;">Error loading store data</div>';
+    }
+}
+
+function renderMonthlyBreakdown(receipts) {
+    const monthlyBreakdown = document.getElementById('monthlyBreakdown');
+    const monthlyGrid = document.getElementById('monthlyGrid');
+    if (!monthlyBreakdown || !monthlyGrid) return;
+    
+    if (currentPresetType !== 'year' && currentPresetType !== 'lastyear') {
+        monthlyBreakdown.classList.remove('visible');
+        return;
+    }
+    monthlyBreakdown.classList.add('visible');
+    
+    // ✅ Use clean sales only
+    const clean = getCleanSales(receipts);
+    const monthlyTotals = {}, monthlyTxns = {};
+    clean.forEach(rec => {
+        if (!rec.timestamp) return;
+        const date = new Date(rec.timestamp);
+        const monthKey = `${date.getFullYear()}-${String(date.getMonth()+1).padStart(2,'0')}`;
+        monthlyTotals[monthKey] = (monthlyTotals[monthKey] || 0) + (parseFloat(rec.total) || 0);
+        monthlyTxns[monthKey] = (monthlyTxns[monthKey] || 0) + 1;
+    });
+    
+    const year = parseInt(currentFrom.split('-')[0]);
+    let maxTotal = 0;
+    Object.values(monthlyTotals).forEach(v => { if (v > maxTotal) maxTotal = v; });
+    
+    let html = '';
+    for (let m = 1; m <= 12; m++) {
+        const monthKey = `${year}-${String(m).padStart(2,'0')}`;
+        const total = monthlyTotals[monthKey] || 0;
+        const txnCount = monthlyTxns[monthKey] || 0;
+        const date = new Date(year, m - 1, 1);
+        const monthName = date.toLocaleString('default', { month: 'short' });
+        const isHighlight = total === maxTotal && maxTotal > 0;
+        const hasData = total > 0;
+        
+        html += `
+            <div class="month-card ${isHighlight ? 'month-highlight' : ''} ${!hasData ? 'month-empty' : ''}" 
+                 data-month="${monthKey}" style="cursor:${hasData ? 'pointer' : 'default'};">
+                <div class="month-name">${monthName} ${year}</div>
+                <div class="month-total" style="${total === 0 ? 'color:#aaa;' : ''}">${total === 0 ? '—' : formatMYR(total)}</div>
+                <div style="font-size:0.65rem; color:#6c86a3; margin-top:4px;">${total === 0 ? 'No sales' : `${txnCount} transactions`}</div>
+            </div>
+        `;
+    }
+    monthlyGrid.innerHTML = html;
+}
+
+// ==================== ✅ UPDATE UI — FIXED ====================
+function updateUI(data, receipts) {
+    if (!data) return;
+    const { sales, chart, employees } = data;
+    lastChartResponseData = chart;
+    
+    const totalSalesEl = document.getElementById('totalSales');
+    const txnCountEl = document.getElementById('txnCount');
+    const itemsSoldEl = document.getElementById('itemsSold');
+    const avgTicketEl = document.getElementById('avgTicket');
+    const cashAmountEl = document.getElementById('cashAmount');
+    const cardAmountEl = document.getElementById('cardAmount');
+    const alipayAmountEl = document.getElementById('alipayAmount');
+    const otherAmountEl = document.getElementById('otherAmount');
+    const refundAmountEl = document.getElementById('refundAmount');
+    const storeBadge = document.getElementById('storeBadge');
+    const staffDiv = document.getElementById('staffSalesList');
+    
+    if (totalSalesEl) totalSalesEl.innerText = formatMYR(sales.totalSales);
+    if (txnCountEl) txnCountEl.innerText = formatNumber(sales.transactionCount);
+    if (itemsSoldEl) itemsSoldEl.innerText = formatNumber(sales.totalItems);
+    if (avgTicketEl) {
+        const avg = sales.transactionCount ? sales.totalSales / sales.transactionCount : 0;
+        avgTicketEl.innerText = formatMYR(avg);
+    }
+    if (cashAmountEl) cashAmountEl.innerText = formatMYR(sales.cashTotal);
+    if (cardAmountEl) cardAmountEl.innerText = formatMYR(sales.cardTotal);
+    if (alipayAmountEl) alipayAmountEl.innerText = formatMYR(sales.alipayTotal);
+    if (otherAmountEl) otherAmountEl.innerText = formatMYR(sales.otherTotal);
+    if (refundAmountEl) {
+        const refundPos = (sales.refundTotal || 0) * -1;
+        refundAmountEl.innerText = formatMYR(refundPos > 0 ? refundPos : 0);
+    }
+    
+    if (storeBadge) {
+        storeBadge.innerText = STORE_BADGE_NAMES[currentStore] || '🏢 All Stores';
+    }
+    
+    // ✅ Staff table — sorted high to low, with total row
+    if (staffDiv) {
+        if (!employees.labels || !employees.labels.length) {
+            staffDiv.innerHTML = '<div>No staff sales data</div>';
+        } else {
+            const sortedEmp = employees.labels
+                .map((name, i) => ({ name, sales: employees.data[i] }))
+                .sort((a, b) => b.sales - a.sales);
+            let h = '<table class="mini-table"><thead><tr><th>Staff</th><th>Sales (RM)</th></tr></thead><tbody>';
+            for (const e of sortedEmp) {
+                h += `<tr><td><strong>${escapeHtml(e.name)}</strong></td><td>${formatMYR(e.sales)}</td></tr>`;
+            }
+            const empGrandTotal = sortedEmp.reduce((s, e) => s + e.sales, 0);
+            h += `<tr class="total-row"><td><strong>TOTAL</strong></td><td><strong>${formatMYR(empGrandTotal)}</strong></td></tr>`;
+            h += '</tbody></table>';
+            staffDiv.innerHTML = h;
+        }
+    }
+    
+    const breakdown = buildProductBreakdownFromReceipts(receipts || [], productCategoryMap);
+    const productSalesTotal = breakdown.totalSales;
+    const salesTotal = sales.totalSales || 0;
+    const warningDiv = document.getElementById('productTotalWarning');
+    const successDiv2 = document.getElementById('productTotalSuccess');
+    const diff = Math.abs(productSalesTotal - salesTotal);
+    
+    if (warningDiv && successDiv2) {
+        if (diff > 0.01) {
+            warningDiv.style.display = 'block';
+            warningDiv.innerHTML = `⚠️ <strong>Data Discrepancy:</strong> Product breakdown total (RM ${productSalesTotal.toFixed(2)}) doesn't match Total Sales (RM ${salesTotal.toFixed(2)}). Difference: RM ${diff.toFixed(2)}. Free items: ${breakdown.freeItemCount} (RM ${breakdown.totalFreeItemValue.toFixed(2)} value).`;
+            successDiv2.style.display = 'none';
+        } else {
+            warningDiv.style.display = 'none';
+            successDiv2.style.display = 'block';
+            successDiv2.innerHTML = `✅ <strong>Perfect Match!</strong> Product breakdown (RM ${productSalesTotal.toFixed(2)}) matches Total Sales. ${breakdown.freeItemCount} free item(s) excluded from revenue.`;
+        }
+    }
+    
+    const catDiv = document.getElementById('categorySalesList');
+    const products = breakdown.products || [];
+    
+    if (catDiv) {
+        if (!products.length) {
+            catDiv.innerHTML = '<div>No category data</div>';
+        } else {
+            const rev = new Map(), qty = new Map(), paidQty = new Map(), freeQty = new Map();
+            products.forEach(p => {
+                const category = p.category || 'Uncategorized';
+                const revenue = p.totalRevenue || 0;
+                const totalQ = p.totalQuantity || 0;
+                const paidQ = p.paidQuantity || 0;
+                const freeQ = p.freeQuantity || 0;
+                if (revenue > 0 || totalQ > 0) {
+                    rev.set(category, (rev.get(category) || 0) + revenue);
+                    qty.set(category, (qty.get(category) || 0) + totalQ);
+                    paidQty.set(category, (paidQty.get(category) || 0) + paidQ);
+                    freeQty.set(category, (freeQty.get(category) || 0) + freeQ);
+                }
+            });
+            const sorted = Array.from(rev.entries()).sort((a,b) => b[1] - a[1]);
+            let h = '<table class="mini-table"><thead><tr><th>Category</th><th>Total Qty</th><th>Paid</th><th>Free</th><th>Revenue (RM)</th></tr></thead><tbody>';
+            if (sorted.length === 0) {
+                h += '<tr><td colspan="5" style="text-align:center;color:#888;">No sales data found</td></tr>';
+            } else {
+                sorted.forEach(([c, amt]) => {
+                    h += `<tr><td><strong>${escapeHtml(c)}</strong></td><td>${formatNumber(qty.get(c))}</td><td>${formatNumber(paidQty.get(c))}</td><td>${formatNumber(freeQty.get(c))}</td><td>${formatMYR(amt)}</td></tr>`;
+                });
+                const totalRev = Array.from(rev.values()).reduce((a,b) => a + b, 0);
+                const totalQ = Array.from(qty.values()).reduce((a,b) => a + b, 0);
+                const totalPaid = Array.from(paidQty.values()).reduce((a,b) => a + b, 0);
+                const totalFree = Array.from(freeQty.values()).reduce((a,b) => a + b, 0);
+                h += `<tr class="total-row"><td><strong>TOTAL</strong></td><td>${formatNumber(totalQ)}</td><td>${formatNumber(totalPaid)}</td><td>${formatNumber(totalFree)}</td><td>${formatMYR(totalRev)}</td></tr>`;
+            }
+            h += '</tbody></table>';
+            catDiv.innerHTML = h;
+        }
+    }
+    
+    const prodDiv = document.getElementById('productsList');
+    if (prodDiv) {
+        if (!products.length) {
+            prodDiv.innerHTML = '<div>No product sales</div>';
+        } else {
+            const sortBy = document.getElementById('sortProductListSelect')?.value || 'revenue';
+            const allProducts = [...products];
+            switch(sortBy) {
+                case 'revenue': allProducts.sort((a, b) => (b.totalRevenue || 0) - (a.totalRevenue || 0)); break;
+                case 'quantity': allProducts.sort((a, b) => (b.totalQuantity || 0) - (a.totalQuantity || 0)); break;
+                case 'name': allProducts.sort((a, b) => (a.name || '').localeCompare(b.name || '')); break;
+                case 'revenue_quantity':
+                    allProducts.sort((a, b) => {
+                        const revenueDiff = (b.totalRevenue || 0) - (a.totalRevenue || 0);
+                        if (revenueDiff !== 0) return revenueDiff;
+                        return (b.totalQuantity || 0) - (a.totalQuantity || 0);
+                    });
+                    break;
+            }
+            
+            let h = '<table class="mini-table"><thead><tr><th>Product</th><th>Category</th><th>Qty</th><th>Paid</th><th>Free</th><th>Revenue (RM)</th></tr></thead><tbody>';
+            let totalRev = 0, totalQ = 0, totalPaid = 0, totalFree = 0;
+            allProducts.forEach(p => {
+                const category = productCategoryMap[p.id] || p.category || 'Uncategorized';
+                const revenue = p.totalRevenue || 0;
+                const qty = p.totalQuantity || 0;
+                const paid = p.paidQuantity || 0;
+                const free = p.freeQuantity || 0;
+                totalRev += revenue; totalQ += qty; totalPaid += paid; totalFree += free;
+                const freeBadge = free > 0 ? ` <span class="badge-free">🎁 ${free} free</span>` : '';
+                const paidBadge = paid > 0 ? ` <span class="badge-paid">💰 ${paid} paid</span>` : '';
+                h += `<tr>
+                    <td><strong>${escapeHtml(p.name || '')}</strong>${freeBadge}${paidBadge}</td>
+                    <td><span class="badge">${escapeHtml(category)}</span></td>
+                    <td>${formatNumber(qty)}</td>
+                    <td>${formatNumber(paid)}</td>
+                    <td>${formatNumber(free)}</td>
+                    <td>${revenue === 0 ? 'RM 0.00' : formatMYR(revenue)}</td>
+                </tr>`;
+            });
+            h += `<tr class="total-row"><td><strong>TOTAL</strong></td><td></td><td>${formatNumber(totalQ)}</td><td>${formatNumber(totalPaid)}</td><td>${formatNumber(totalFree)}</td><td>${formatMYR(totalRev)}</td></tr>`;
+            h += '</tbody></table>';
+            prodDiv.innerHTML = h;
+        }
+    }
+    
+    renderMonthlyBreakdown(receipts || []);
+    renderChartWithViewMode(chart);
+    renderStoreBreakdown(currentFrom, currentTo);
+}
+
+function renderChartWithViewMode(chartData) {
+    const viewMode = document.getElementById('viewModeSelect')?.value || 'daily';
+    if (viewMode === 'hourly' && currentPresetType === 'day') {
+        const hourlyData = buildHourlyChartData(getCleanSales(rawReceiptsData), currentFrom, currentTo);
+        renderChartWithData({ salesByDay: { labels: hourlyData.labels, data: hourlyData.data } });
+    } else {
+        renderChartWithData(chartData);
+    }
+}
+
+// ==================== POPULATE EMPLOYEE DROPDOWNS ====================
+async function populateEmployeeDropdowns() {
+    const select = document.getElementById('irsEmployeeSelect');
+    if (!select) return;
+
+    if (allEmployeesList.length === 0) allEmployeesList = await fetchEmployees();
+
+    const selectedId = String(select.value || 'all');
+    const employees = allEmployeesList.filter(e => e && e.id != null && e.name).sort((a, b) => String(a.name).localeCompare(String(b.name)));
+
+    select.replaceChildren();
+    select.add(new Option('👥 All Employees', 'all'));
+    employees.forEach(emp => select.add(new Option(emp.name, String(emp.id))));
+    select.value = Array.from(select.options).some(o => o.value === selectedId) ? selectedId : 'all';
+}
+
+// ==================== ✅ LOAD DATA — FIXED ====================
+async function loadData(store, from, to, forceRefresh = false) {
+    if (refreshInProgress && !forceRefresh) return;
+    refreshInProgress = true;
+    
+    const refreshBtn = document.getElementById('headerRefreshBtn');
+    if (refreshBtn) refreshBtn.classList.add('refresh-spin');
+    
+    try {
+        const freshnessEl = document.getElementById('dataFreshness');
+        const badgeEl = document.getElementById('cacheBadge');
+        if (freshnessEl) { freshnessEl.className = 'data-freshness loading'; freshnessEl.textContent = '⏳ Loading data...'; }
+        if (badgeEl) badgeEl.className = 'badge-dot loading';
+        
+        const isYearly = (currentPresetType === 'year' || currentPresetType === 'lastyear');
+        const receipts = await fetchReceipts(store, from, to, isYearly);
+        console.log(`📊 Loaded ${receipts.length} receipts for ${store}`);
+        
+        if (allEmployeesList.length === 0) allEmployeesList = await fetchEmployees();
+        if (Object.keys(productCategoryMap).length === 0) productCategoryMap = await loadProductCategoryMap(store);
+        
+        rawReceiptsData = receipts;
+        
+        // ✅ Clean sales — exclude refunds AND refunded originals
+        const salesReceipts = getCleanSales(receipts);
+        
+        // ✅ KPIs from clean sales
+        const salesData = {
+            totalSales: salesReceipts.reduce((sum, r) => sum + (parseFloat(r.total) || 0), 0),
+            transactionCount: salesReceipts.length,
+            totalItems: salesReceipts.reduce((sum, r) => {
+                let items = r.items || [];
+                if (typeof items === 'string') { try { items = JSON.parse(items); } catch(e) { items = []; } }
+                if (!Array.isArray(items)) items = [];
+                return sum + items.reduce((s, i) => s + (parseInt(i.quantity) || 0), 0);
+            }, 0),
+            cashTotal: salesReceipts.filter(r => (r.payment_method || '').toLowerCase() === 'cash').reduce((sum, r) => sum + (parseFloat(r.total) || 0), 0),
+            cardTotal: salesReceipts.filter(r => ['card','credit_card'].includes((r.payment_method || '').toLowerCase())).reduce((sum, r) => sum + (parseFloat(r.total) || 0), 0),
+            alipayTotal: salesReceipts.filter(r => (r.payment_method || '').toLowerCase() === 'alipay').reduce((sum, r) => sum + (parseFloat(r.total) || 0), 0),
+            otherTotal: salesReceipts.filter(r => {
+                const m = (r.payment_method || '').toLowerCase();
+                return m === 'tng' || m === 'other' || (m && !['cash','card','credit_card','alipay'].includes(m));
+            }).reduce((sum, r) => sum + (parseFloat(r.total) || 0), 0),
+            refundTotal: receipts.filter(r => parseFloat(r.total) < 0).reduce((sum, r) => sum + (parseFloat(r.total) || 0), 0)
+        };
+        
+        // ✅ Employee totals from clean sales only, using getCreditName
+        const employeeSales = {};
+        salesReceipts.forEach(r => {
+            const emp = getCreditName(r);
+            employeeSales[emp] = (employeeSales[emp] || 0) + (parseFloat(r.total) || 0);
+        });
+        const employeeData = { labels: Object.keys(employeeSales), data: Object.values(employeeSales) };
+        
+        // ✅ Chart from clean sales only
+        const dailySales = {};
+        salesReceipts.forEach(r => {
+            if (r.timestamp) {
+                const date = r.timestamp.split('T')[0];
+                dailySales[date] = (dailySales[date] || 0) + (parseFloat(r.total) || 0);
+            }
+        });
+        const sortedDates = Object.keys(dailySales).sort();
+        const chartData = { salesByDay: { labels: sortedDates, data: sortedDates.map(d => dailySales[d]) } };
+        
+        updateUI({ sales: salesData, chart: chartData, employees: employeeData }, receipts);
+        
+        isDataLoaded = true;
+        
+        if (freshnessEl) { freshnessEl.className = 'data-freshness fresh'; freshnessEl.textContent = `✅ ${salesReceipts.length} sales loaded (${new Date().toLocaleTimeString()})`; }
+        if (badgeEl) badgeEl.className = 'badge-dot active';
+        
+        populateEmployeeDropdowns();
+        return receipts;
+        
+    } catch (err) {
+        console.error('Load data error:', err);
+        const errorEl = document.getElementById('errorMsg');
+        const freshnessEl = document.getElementById('dataFreshness');
+        if (errorEl) { errorEl.innerText = '❌ Failed to load data: ' + err.message; errorEl.style.display = 'block'; }
+        if (freshnessEl) { freshnessEl.className = 'data-freshness loading'; freshnessEl.textContent = '⚠️ Error loading data'; }
+    } finally {
+        refreshInProgress = false;
+        const refreshBtn = document.getElementById('headerRefreshBtn');
+        if (refreshBtn) refreshBtn.classList.remove('refresh-spin');
+        
+        const progressContainer = document.getElementById('fetchProgressContainer');
+        const progressBar = document.getElementById('fetchProgressBar');
+        if (progressContainer) progressContainer.style.display = 'none';
+        if (progressBar) progressBar.style.width = '0%';
+    }
+}
+
+// ==================== PRESET FUNCTIONS ====================
+function applyPreset(preset, customFrom, customTo) {
+    const t = new Date();
+    const today = new Date(t.getFullYear(), t.getMonth(), t.getDate());
+    
+    if (preset === 'custom' && customFrom && customTo) {
+        currentPresetType = 'custom';
+        currentFrom = customFrom;
+        currentTo = customTo;
+        updateDateLabel();
+        loadData(currentStore, currentFrom, currentTo);
+        updateArrowDisabledState();
+        return;
+    }
+    
+    if (preset === 'today') {
+        currentPresetType = 'day';
+        currentDayDate = new Date(today);
+        currentFrom = formatYMD(currentDayDate);
+        currentTo = currentFrom;
+        updateDateLabel();
+        loadData(currentStore, currentFrom, currentTo);
+        updateArrowDisabledState();
+        return;
+    }
+    
+    if (preset === 'week') {
+        let start = getWeekStart(today);
+        let end = new Date(start);
+        end.setDate(start.getDate() + 6);
+        currentPresetType = 'week';
+        currentFrom = formatYMD(start);
+        currentTo = formatYMD(end);
+        updateDateLabel();
+        loadData(currentStore, currentFrom, currentTo);
+        updateArrowDisabledState();
+        return;
+    }
+    
+    if (preset === 'month') {
+        let start = new Date(today.getFullYear(), today.getMonth(), 1);
+        let end = new Date(today.getFullYear(), today.getMonth() + 1, 0);
+        if (formatYMD(start) <= TODAY_YMD && TODAY_YMD < formatYMD(end)) end = new Date(today);
+        currentPresetType = 'month';
+        currentFrom = formatYMD(start);
+        currentTo = formatYMD(end);
+        updateDateLabel();
+        loadData(currentStore, currentFrom, currentTo);
+        updateArrowDisabledState();
+        return;
+    }
+    
+    if (preset === 'lastmonth') {
+        let start = new Date(today.getFullYear(), today.getMonth() - 1, 1);
+        let end = new Date(today.getFullYear(), today.getMonth(), 0);
+        currentPresetType = 'month';
+        currentFrom = formatYMD(start);
+        currentTo = formatYMD(end);
+        updateDateLabel();
+        loadData(currentStore, currentFrom, currentTo);
+        updateArrowDisabledState();
+        return;
+    }
+    
+    if (preset === 'year') {
+        currentPresetType = 'year';
+        currentFrom = formatYMD(new Date(today.getFullYear(), 0, 1));
+        currentTo = formatYMD(new Date(today.getFullYear(), 11, 31));
+        updateDateLabel();
+        loadData(currentStore, currentFrom, currentTo);
+        updateArrowDisabledState();
+        return;
+    }
+    
+    if (preset === 'lastyear') {
+        const lastYear = today.getFullYear() - 1;
+        currentPresetType = 'year';
+        currentFrom = formatYMD(new Date(lastYear, 0, 1));
+        currentTo = formatYMD(new Date(lastYear, 11, 31));
+        updateDateLabel();
+        loadData(currentStore, currentFrom, currentTo);
+        updateArrowDisabledState();
+    }
+}
+
+async function setIrsPreset(preset, customFrom, customTo) {
+    const today = new Date();
+    if (preset === 'custom' && customFrom && customTo) {
+        irsFromDate = customFrom;
+        irsToDate = customTo;
+        currentIrsPreset = 'custom';
+    } else if (preset === 'today') {
+        const d = getTodayYMD();
+        irsFromDate = d;
+        irsToDate = d;
+        currentIrsPreset = 'today';
+    } else if (preset === 'week') {
+        let start = getWeekStart(today);
+        let end = new Date(start);
+        end.setDate(start.getDate() + 6);
+        irsFromDate = formatYMD(start);
+        irsToDate = formatYMD(end);
+        currentIrsPreset = 'week';
+    } else if (preset === 'month') {
+        let start = new Date(today.getFullYear(), today.getMonth(), 1);
+        let end = new Date(today.getFullYear(), today.getMonth() + 1, 0);
+        irsFromDate = formatYMD(start);
+        irsToDate = formatYMD(end);
+        currentIrsPreset = 'month';
+    } else if (preset === 'year') {
+        irsFromDate = formatYMD(new Date(today.getFullYear(), 0, 1));
+        irsToDate = formatYMD(new Date(today.getFullYear(), 11, 31));
+        currentIrsPreset = 'year';
+    } else if (preset === 'lastyear') {
+        const lastYear = today.getFullYear() - 1;
+        irsFromDate = formatYMD(new Date(lastYear, 0, 1));
+        irsToDate = formatYMD(new Date(lastYear, 11, 31));
+        currentIrsPreset = 'lastyear';
+    }
+    
+    if (irsFromDate && irsToDate) {
+        const total = await fetchIrsTableTotal(irsFromDate, irsToDate);
+        const el = document.getElementById('irsTableTotal');
+        if (el) el.innerText = formatMYR(total);
+    }
+    
+    document.querySelectorAll('[data-irs-preset]').forEach(btn => btn.style.background = '');
+    const selected = document.querySelector(`[data-irs-preset="${preset}"]`);
+    if (selected) selected.style.background = '#eef2ff';
+    
+    const customRange = document.getElementById('irsCustomRange');
+    if (customRange) {
+        if (preset !== 'custom') customRange.style.display = 'none';
+        else customRange.style.display = 'block';
+    }
+}
+
+// ==================== DATE/STORE CONTROLS ====================
+function updateDateLabel() {
+    const dateRangeLabelSpan = document.getElementById('dateRangeLabel');
+    const displayDateRangeSpan = document.getElementById('displayDateRange');
+    if (!dateRangeLabelSpan || !displayDateRangeSpan) return;
+    let label = '';
+    if (currentPresetType === 'custom') {
+        label = `${currentFrom} → ${currentTo}`;
+    } else if (currentPresetType === 'day') {
+        label = isTodayDate(currentFrom) ? "Today" : currentFrom;
+    } else if (currentPresetType === 'week') {
+        label = `Week of ${currentFrom}`;
+    } else if (currentPresetType === 'month') {
+        try { label = parseYMD(currentFrom).toLocaleString('default', { month: 'long', year: 'numeric' }); } catch(e) { label = currentFrom; }
+    } else if (currentPresetType === 'year') {
+        label = `${parseYMD(currentFrom).getFullYear()}`;
+    }
+    dateRangeLabelSpan.innerText = label;
+    displayDateRangeSpan.innerText = label;
+}
+
+function updateArrowDisabledState() {
+    const leftArrowBtn = document.getElementById('leftArrowBtn');
+    const rightArrowBtn = document.getElementById('rightArrowBtn');
+    if (!leftArrowBtn || !rightArrowBtn) return;
+    leftArrowBtn.disabled = false;
+    const nextRange = getAdjacentRange('next');
+    if (nextRange && isFutureDate(nextRange.from)) rightArrowBtn.disabled = true;
+    else if (nextRange) rightArrowBtn.disabled = false;
+    else rightArrowBtn.disabled = true;
+}
+
+function getAdjacentRange(dir) {
+    const delta = dir === 'next' ? 1 : -1;
+    if (currentPresetType === 'day') {
+        let d = currentDayDate ? new Date(currentDayDate) : new Date();
+        let nd = new Date(d);
+        nd.setDate(d.getDate() + delta);
+        return { from: formatYMD(nd), to: formatYMD(nd) };
+    }
+    if (currentPresetType === 'week') {
+        let start = parseYMD(currentFrom);
+        if (isNaN(start)) start = getWeekStart(new Date());
+        let ns = new Date(start);
+        ns.setDate(start.getDate() + delta * 7);
+        let ne = new Date(ns);
+        ne.setDate(ns.getDate() + 6);
+        return { from: formatYMD(ns), to: formatYMD(ne) };
+    }
+    if (currentPresetType === 'month') {
+        let start = currentFrom ? parseYMD(currentFrom) : new Date();
+        let ns = new Date(start);
+        ns.setMonth(start.getMonth() + delta);
+        let ne = new Date(ns.getFullYear(), ns.getMonth() + 1, 0);
+        return { from: formatYMD(ns), to: formatYMD(ne) };
+    }
+    if (currentPresetType === 'year') {
+        let start = currentFrom ? parseYMD(currentFrom) : new Date();
+        let ny = start.getFullYear() + delta;
+        return { from: formatYMD(new Date(ny, 0, 1)), to: formatYMD(new Date(ny, 11, 31)) };
+    }
+    return null;
+}
+
+function shiftDateRange(dir) {
+    if (refreshInProgress) return;
+    if (currentPresetType === 'custom') {
+        showError("Custom range cannot be shifted. Select a preset.");
+        return;
+    }
+    
+    const delta = dir === 'left' ? -1 : 1;
+    if (delta === 1) {
+        const nextRange = getAdjacentRange('next');
+        if (nextRange && isFutureDate(nextRange.from)) {
+            showError("Cannot go beyond today's date.");
+            return;
+        }
+    }
+    
+    if (currentPresetType === 'day') {
+        if (!currentDayDate) currentDayDate = new Date();
+        let nd = new Date(currentDayDate);
+        nd.setDate(currentDayDate.getDate() + delta);
+        const newYMD = formatYMD(nd);
+        if (delta === 1 && isFutureDate(newYMD)) {
+            showError("No future data.");
+            return;
+        }
+        currentDayDate = nd;
+        currentFrom = newYMD;
+        currentTo = currentFrom;
+        updateDateLabel();
+        loadData(currentStore, currentFrom, currentTo);
+        updateArrowDisabledState();
+        return;
+    }
+    if (currentPresetType === 'week') {
+        let start = parseYMD(currentFrom);
+        if (isNaN(start)) start = getWeekStart(new Date());
+        let ns = new Date(start);
+        ns.setDate(start.getDate() + delta * 7);
+        let ne = new Date(ns);
+        ne.setDate(ns.getDate() + 6);
+        const newFromStr = formatYMD(ns);
+        if (delta === 1 && isFutureDate(newFromStr)) {
+            showError("Cannot shift week into future.");
+            return;
+        }
+        currentFrom = newFromStr;
+        currentTo = formatYMD(ne);
+        updateDateLabel();
+        loadData(currentStore, currentFrom, currentTo);
+        updateArrowDisabledState();
+        return;
+    }
+    if (currentPresetType === 'month') {
+        let start = parseYMD(currentFrom);
+        let ns = new Date(start);
+        ns.setMonth(start.getMonth() + delta);
+        let ne = new Date(ns.getFullYear(), ns.getMonth() + 1, 0);
+        const newFromStr = formatYMD(ns);
+        if (delta === 1 && isFutureDate(newFromStr)) {
+            showError("Cannot shift month into future.");
+            return;
+        }
+        currentFrom = newFromStr;
+        currentTo = formatYMD(ne);
+        updateDateLabel();
+        loadData(currentStore, currentFrom, currentTo);
+        updateArrowDisabledState();
+        return;
+    }
+    if (currentPresetType === 'year') {
+        let start = parseYMD(currentFrom);
+        let ny = start.getFullYear() + delta;
+        const newFromStr = formatYMD(new Date(ny, 0, 1));
+        if (delta === 1 && isFutureDate(newFromStr)) {
+            showError("Cannot shift year into future.");
+            return;
+        }
+        currentFrom = newFromStr;
+        currentTo = formatYMD(new Date(ny, 11, 31));
+        updateDateLabel();
+        loadData(currentStore, currentFrom, currentTo);
+        updateArrowDisabledState();
+    }
+}
+
+function selectStore(storeKey, name) {
+    currentStore = storeKey;
+    currentStoreDisplay = name || getStoreDisplay(storeKey);
+    const displayEl = document.getElementById('storeNameDisplay');
+    if (displayEl) displayEl.innerText = currentStoreDisplay;
+    
+    const storeBadge = document.getElementById('storeBadge');
+    if (storeBadge) storeBadge.innerText = STORE_BADGE_NAMES[storeKey] || '🏢 All Stores';
+    
+    productCategoryMap = {};
+    loadProductCategoryMap(storeKey).then(map => {
+        productCategoryMap = map;
+        loadData(currentStore, currentFrom, currentTo, true);
+    });
+    
+    const modal = document.getElementById('storeModal');
+    if (modal) modal.classList.remove('active');
+}
+
+function openStoreModal() {
+    const modal = document.getElementById('storeModal');
+    if (modal) modal.classList.add('active');
+}
+
+function closeStoreModal() {
+    const modal = document.getElementById('storeModal');
+    if (modal) modal.classList.remove('active');
+}
+
+function openDateModal() {
+    const modal = document.getElementById('dateModal');
+    if (!modal) return;
+    const customRange = document.getElementById('customDateRange');
+    if (customRange) customRange.style.display = 'none';
+    modal.classList.add('active');
+}
+
+function closeDateModal() {
+    const modal = document.getElementById('dateModal');
+    if (modal) modal.classList.remove('active');
+}
+
+function selectDatePreset(preset) {
+    if (preset === 'custom') {
+        const customRange = document.getElementById('customDateRange');
+        const fromInput = document.getElementById('customFromDate');
+        const toInput = document.getElementById('customToDate');
+        if (fromInput) fromInput.value = currentFrom || TODAY_YMD;
+        if (toInput) toInput.value = currentTo || TODAY_YMD;
+        if (customRange) customRange.style.display = 'block';
+        return;
+    }
+    applyPreset(preset);
+    closeDateModal();
+}
+
+function applyCustomRange() {
+    const from = document.getElementById('customFromDate')?.value;
+    const to = document.getElementById('customToDate')?.value;
+    if (!from || !to) {
+        showError('Please select both a start and end date.');
+        return;
+    }
+    if (from > to) {
+        showError('The start date must not be after the end date.');
+        return;
+    }
+    applyPreset('custom', from, to);
+    closeDateModal();
+}
+
+function showError(msg) {
+    const errorDiv = document.getElementById('errorMsg');
+    if (!errorDiv) return;
+    errorDiv.innerText = msg;
+    errorDiv.style.display = 'block';
+    setTimeout(() => { if (errorDiv) errorDiv.style.display = 'none'; }, 4000);
+}
+
+function showSuccess(msg) {
+    const successDiv = document.getElementById('successMsg');
+    if (!successDiv) return;
+    successDiv.innerText = msg;
+    successDiv.style.display = 'block';
+    setTimeout(() => { if (successDiv) successDiv.style.display = 'none'; }, 3000);
+}
+
+// ==================== REFRESH DASHBOARD ====================
+async function refreshDashboard() {
+    if (refreshInProgress) return;
+    refreshInProgress = true;
+    const refreshBtn = document.getElementById('headerRefreshBtn');
+    if (refreshBtn) refreshBtn.classList.add('refresh-spin');
+    const errorEl = document.getElementById('errorMsg');
+    if (errorEl) errorEl.style.display = 'none';
+    
+    try {
+        productCategoryMap = {};
+        allEmployeesList = [];
+        
+        await fetchStores(true);
+        populateStoreModal();
+        populateIrsStoreSelector();
+        
+        const [employees, categories] = await Promise.all([
+            fetchEmployees(),
+            loadProductCategoryMap(currentStore)
+        ]);
+        
+        allEmployeesList = employees;
+        productCategoryMap = categories;
+        await loadData(currentStore, currentFrom, currentTo, true);
+        await populateEmployeeDropdowns();
+        await updateIrsTableTotal();
+        
+        showSuccess('✅ Data refreshed successfully!');
+    } catch (err) {
+        showError('Refresh failed: ' + err.message);
+    } finally {
+        refreshInProgress = false;
+        if (refreshBtn) refreshBtn.classList.remove('refresh-spin');
+    }
+}
+
+async function updateIrsTableTotal() {
+    try {
+        const total = await fetchIrsTableTotal(irsFromDate, irsToDate);
+        const el = document.getElementById('irsTableTotal');
+        if (el) el.innerText = formatMYR(total);
+    } catch (err) {
+        console.error('updateIrsTableTotal error:', err);
+    }
+}
+
+// ==================== GENERATE IRS PDF ====================
+function buildIrsReceiptsHtml(receipts, storeName, fromDate, toDate, employeeFilter, grandTotal) {
+    return `<!DOCTYPE html>
+    <html>
+    <head><meta charset="UTF-8"><title>IRS_Report_${fromDate}_to_${toDate}</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { font-family: 'Inter', sans-serif; background: #f2f4f8; padding: 24px; color: #1e2a3a; }
+        .print-container { max-width: 1000px; margin: 0 auto; }
+        .print-header { background: white; border-radius: 24px; padding: 24px 28px; margin-bottom: 32px; border: 1px solid #e9edf2; text-align: center; }
+        .store-title { font-size: 26px; font-weight: 800; background: linear-gradient(135deg, #1e4668, #b85c1a); -webkit-background-clip: text; -webkit-text-fill-color: transparent; }
+        .range-info { color: #5a6e7c; margin-top: 8px; font-size: 13px; }
+        .employee-note { background: #eef2fa; display: inline-block; padding: 6px 16px; border-radius: 40px; font-size: 12px; margin-top: 12px; }
+        .receipt-block { background: white; border-radius: 24px; padding: 24px 28px; margin-bottom: 28px; border: 1px solid #e9edf2; break-inside: avoid; }
+        .receipt-title { font-size: 18px; font-weight: 700; border-left: 5px solid #b85c1a; padding-left: 16px; margin-bottom: 20px; }
+        .receipt-meta { display: flex; flex-wrap: wrap; gap: 28px; background: #f8fafd; padding: 14px 20px; border-radius: 20px; margin-bottom: 24px; font-size: 13px; }
+        .receipt-meta strong { display: block; font-weight: 700; color: #b85c1a; }
+        .items-table { width: 100%; border-collapse: collapse; margin: 20px 0; font-size: 13px; }
+        .items-table th { background: #eef2fa; padding: 12px; text-align: left; font-weight: 700; }
+        .items-table td { padding: 10px 12px; border-bottom: 1px solid #e9edf2; }
+        .discount-row td { color: #b85c1a; font-style: italic; font-weight: 600; }
+        .total-line { text-align: right; margin-top: 16px; font-weight: 800; font-size: 16px; padding-top: 12px; border-top: 2px solid #e2e8f0; }
+        .refund-badge { background: #fee2e2; color: #b91c1c; padding: 2px 10px; border-radius: 30px; font-size: 11px; margin-left: 12px; }
+        .grand-total { margin-top: 28px; text-align: right; font-weight: 800; font-size: 20px; background: #f8fafd; padding: 16px 24px; border-radius: 20px; color: #b85c1a; }
+        .footer-note { text-align: center; margin-top: 40px; font-size: 11px; color: #8a9bb0; border-top: 1px solid #e2e8f0; padding-top: 20px; }
+        .count-badge { background: #eef2fa; border-radius: 40px; padding: 4px 16px; font-size: 12px; display: inline-block; margin-top: 8px; }
+        @media print { body { background: white; padding: 0; } }
+    </style>
+    </head>
+    <body>
+    <div class="print-container">
+        <div class="print-header">
+            <div class="store-title">🏦 IRS REPORTING</div>
+            <div class="store-title" style="font-size:18px;">${escapeHtml(storeName)}</div>
+            <div class="range-info">Period: ${escapeHtml(fromDate)} → ${escapeHtml(toDate)}</div>
+            ${employeeFilter ? `<div class="employee-note">👤 Filtered by: ${escapeHtml(employeeFilter)}</div>` : ''}
+            <div class="count-badge">📄 ${receipts.length} invoices</div>
+            <div style="margin-top:12px; font-size:11px;">Generated on ${new Date().toLocaleString()}</div>
+        </div>
+        ${receipts.map((rec, idx) => {
+            let itemsList = rec.items;
+            if (typeof itemsList === 'string') {
+                try { itemsList = JSON.parse(itemsList); } catch(e) { itemsList = []; }
+            }
+            if (!itemsList || !Array.isArray(itemsList)) itemsList = [];
+            
+            const isRefund = parseFloat(rec.total) < 0;
+            const invoiceId = rec.invoice_no || rec.transaction_id || `IRS-${idx}`;
+            const dateTime = rec.timestamp ? new Date(rec.timestamp).toISOString().replace('T', ' ').slice(0, 19) : 'N/A';
+            const employee = rec.employee_name || rec.sales_person_name || '—';
+            const netTotal = parseFloat(rec.total) || 0;
+            const totalAmount = Math.abs(netTotal).toFixed(2);
+            
+            let itemSubtotal = 0;
+            if (itemsList.length) {
+                for (const it of itemsList) {
+                    const qty = parseFloat(it.quantity) || 0;
+                    const price = parseFloat(it.price) || 0;
+                    const itemTotal = parseFloat(it.total) || (qty * price);
+                    itemSubtotal += itemTotal;
+                }
+            }
+            const discountAmount = Math.max(0, itemSubtotal - Math.abs(netTotal));
+            const showDiscount = discountAmount > 0.009 && !isRefund;
+            
+            return `<div class="receipt-block">
+                <div class="receipt-title">
+                    Invoice #${escapeHtml(invoiceId)} ${isRefund ? '<span class="refund-badge">REFUND / CREDIT NOTE</span>' : ''}
+                </div>
+                <div class="receipt-meta">
+                    <div><strong>📅 Date/Time</strong>${escapeHtml(dateTime)}</div>
+                    <div><strong>👤 Staff</strong>${escapeHtml(employee)}</div>
+                    <div><strong>💰 Total (RM)</strong>${totalAmount}</div>
+                </div>
+                ${itemsList.length ? `
+                <table class="items-table">
+                    <thead><tr><th>Item</th><th>Qty</th><th>Unit Price (RM)</th><th>Subtotal (RM)</th></tr></thead>
+                    <tbody>
+                    ${itemsList.map(it => {
+                        const qty = it.quantity || 0;
+                        const price = it.price || 0;
+                        const subtotal = it.total || (qty * price);
+                        return `<tr>
+                            <td>${escapeHtml(it.name || it.item_name || 'Item')}</td>
+                            <td>${qty}X${parseFloat(price).toFixed(2)}</td>
+                            <td>${parseFloat(price).toFixed(2)}</td>
+                            <td>${parseFloat(subtotal).toFixed(2)}</td>
+                        </tr>`;
+                    }).join('')}
+                    ${showDiscount ? `<tr class="discount-row"><td colspan="3"><strong>🌟 Customer Points Discount</strong></td><td><strong>-RM ${discountAmount.toFixed(2)}</strong></td></tr>` : ''}
+                    </tbody>
+                </table>
+                ` : '<div style="padding:16px; background:#fef5e7; border-radius:16px;">No line items recorded</div>'}
+                <div class="total-line">Total: RM ${totalAmount} ${isRefund ? '(Refund)' : ''}</div>
+            </div>`;
+        }).join('')}
+        <div class="grand-total">🏁 GRAND TOTAL (All invoices): RM ${grandTotal.toFixed(2)}</div>
+        <div class="footer-note">End of IRS Report — ${receipts.length} transactions</div>
+    </div>
+    </body></html>`;
+}
+
+async function generateIrsReceiptPDF() {
+    const customDiv = document.getElementById('irsCustomRange');
+    if (customDiv && customDiv.style.display === 'block') {
+        const fromInput = document.getElementById('irsFromDate');
+        const toInput = document.getElementById('irsToDate');
+        if (fromInput && toInput) {
+            const fromVal = fromInput.value;
+            const toVal = toInput.value;
+            if (fromVal && toVal) {
+                irsFromDate = fromVal;
+                irsToDate = toVal;
+                currentIrsPreset = 'custom';
+            }
+        }
+    }
+    if (!irsFromDate || !irsToDate) {
+        showError("Please select a valid date range");
+        return;
+    }
+    const selectedStore = currentIrsStore;
+    const selectedEmployeeId = document.getElementById('irsEmployeeSelect')?.value || 'all';
+    let selectedEmployeeName = null;
+    if (selectedEmployeeId !== 'all') {
+        const emp = allEmployeesList.find(e => e.id == selectedEmployeeId);
+        selectedEmployeeName = emp ? emp.name : null;
+    }
+    const loadingDiv = document.createElement('div');
+    loadingDiv.className = 'loading-toast';
+    loadingDiv.innerText = `Generating IRS report...`;
+    document.body.appendChild(loadingDiv);
+    try {
+        let receipts = await fetchIrsReceipts(selectedStore, irsFromDate, irsToDate);
+        
+        // ✅ Employee filter uses getCreditName
+        if (selectedEmployeeName) {
+            receipts = receipts.filter(r => getCreditName(r) === selectedEmployeeName);
+        }
+        if (receipts.length === 0) throw new Error("No IRS receipts found for the selected criteria.");
+        receipts.sort((a,b) => (a.timestamp || '').localeCompare(b.timestamp || ''));
+        const grandTotal = receipts.reduce((sum, rec) => sum + (parseFloat(rec.total) || 0), 0);
+        const storeDisplayName = selectedStore === 'all' ? 'ALL STORES' : currentIrsStoreName;
+        const htmlContent = buildIrsReceiptsHtml(receipts, storeDisplayName, irsFromDate, irsToDate, selectedEmployeeName, grandTotal);
+        const printWindow = window.open('', '_blank');
+        if (!printWindow) throw new Error("Popup blocked. Please allow popups for this site.");
+        printWindow.document.write(htmlContent);
+        printWindow.document.close();
+        printWindow.focus();
+        printWindow.print();
+    } catch(err) {
+        console.error(err);
+        showError("IRS PDF failed: " + err.message);
+    } finally {
+        loadingDiv.remove();
+    }
+}
+
+// ==================== DOWNLOAD PRODUCT LIST ====================
+async function downloadFullProductList() {
+    if (!currentFrom || !currentTo) {
+        showError("Please select a date range first");
+        return;
+    }
+    const sortSelect = document.getElementById('sortProductListSelect');
+    const sortBy = sortSelect ? sortSelect.value : 'revenue';
+    try {
+        const isYearly = (currentPresetType === 'year' || currentPresetType === 'lastyear');
+        let receipts = await fetchReceipts(currentStore, currentFrom, currentTo, isYearly);
+        if (!receipts || receipts.length === 0) {
+            showError('No receipts found for the selected period');
+            return;
+        }
+        const categoryMap = await loadProductCategoryMap(currentStore);
+        const breakdown = buildProductBreakdownFromReceipts(receipts, categoryMap);
+        if (!breakdown.products || breakdown.products.length === 0) {
+            showError('No product data found');
+            return;
+        }
+        const storeDisplayName = currentStore === 'all' ? 'ALL STORES' : currentStoreDisplay;
+        const sortedProducts = [...breakdown.products];
+        switch(sortBy) {
+            case 'revenue': sortedProducts.sort((a, b) => (b.totalRevenue || 0) - (a.totalRevenue || 0)); break;
+            case 'quantity': sortedProducts.sort((a, b) => (b.totalQuantity || 0) - (a.totalQuantity || 0)); break;
+            case 'name': sortedProducts.sort((a, b) => (a.name || '').localeCompare(b.name || '')); break;
+            case 'revenue_quantity':
+                sortedProducts.sort((a, b) => {
+                    const revenueDiff = (b.totalRevenue || 0) - (a.totalRevenue || 0);
+                    if (revenueDiff !== 0) return revenueDiff;
+                    return (b.totalQuantity || 0) - (a.totalQuantity || 0);
+                });
+                break;
+        }
+        
+        const sortLabels = {
+            'revenue': 'Revenue (High to Low)',
+            'quantity': 'Quantity (High to Low)',
+            'name': 'Product Name (A-Z)',
+            'revenue_quantity': 'Revenue then Quantity'
+        };
+        const sortLabel = sortLabels[sortBy] || 'Revenue (High to Low)';
+        
+        const csvLines = [];
+        csvLines.push(`"FULL PRODUCT SALES REPORT - ${storeDisplayName}"`);
+        csvLines.push(`"Period: ${currentFrom} to ${currentTo}"`);
+        csvLines.push(`"Generated: ${new Date().toLocaleString()}"`);
+        csvLines.push(`"Sorted by: ${sortLabel}"`);
+        csvLines.push(`"* FREE items (Buy X Free Y) are shown with 0 revenue"`);
+        csvLines.push("");
+        csvLines.push("Category,Product Name,Total Qty,Paid Qty,Free Qty,Revenue (RM)");
+        
+        const categories = [...new Set(sortedProducts.map(p => p.category || 'Uncategorized'))].sort();
+        let grandTotalQty = 0, grandTotalPaid = 0, grandTotalFree = 0, grandTotalRevenue = 0;
+        categories.forEach(category => {
+            const products = sortedProducts.filter(p => (p.category || 'Uncategorized') === category);
+            let catQty = 0, catPaid = 0, catFree = 0, catRevenue = 0;
+            csvLines.push(`"=== ${category.toUpperCase()} ===,,,,,`);
+            products.forEach(p => {
+                const qty = p.totalQuantity || 0;
+                const paid = p.paidQuantity || 0;
+                const free = p.freeQuantity || 0;
+                const revenue = p.totalRevenue || 0;
+                catQty += qty;
+                catPaid += paid;
+                catFree += free;
+                catRevenue += revenue;
+                csvLines.push(`"${category}","${p.name || 'Unknown'}",${qty},${paid},${free},"RM ${revenue.toFixed(2)}"`);
+                grandTotalQty += qty;
+                grandTotalPaid += paid;
+                grandTotalFree += free;
+                grandTotalRevenue += revenue;
+            });
+            csvLines.push(`"Category Total","",${catQty},${catPaid},${catFree},"RM ${catRevenue.toFixed(2)}"`);
+            csvLines.push("");
+        });
+        csvLines.push("");
+        csvLines.push(`"GRAND TOTAL","All Categories",${grandTotalQty},${grandTotalPaid},${grandTotalFree},"RM ${grandTotalRevenue.toFixed(2)}"`);
+        
+        const csvContent = csvLines.join("\n");
+        const blob = new Blob(["\uFEFF" + csvContent], { type: 'text/csv;charset=utf-8;' });
+        const link = document.createElement('a');
+        const urlFile = URL.createObjectURL(blob);
+        link.href = urlFile;
+        link.setAttribute('download', `product_breakdown_${currentFrom}_to_${currentTo}.csv`);
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        URL.revokeObjectURL(urlFile);
+        showSuccess(`✅ Product breakdown downloaded! ${breakdown.products.length} products, Total: RM ${breakdown.totalSales.toFixed(2)}`);
+    } catch (err) {
+        showError('Failed to download product list: ' + err.message);
+    }
+}
+
+// ==================== INIT ====================
+document.addEventListener('DOMContentLoaded', async function() {
+    await fetchStores();
+    populateStoreModal();
+    populateIrsStoreSelector();
+    
+    const todayNow = new Date();
+    currentStore = "all";
+    currentStoreDisplay = "All Stores";
+    
+    const nameDisplay = document.getElementById('storeNameDisplay');
+    if (nameDisplay) nameDisplay.innerText = "All Stores";
+    
+    const storeBadge = document.getElementById('storeBadge');
+    if (storeBadge) storeBadge.innerText = '🏢 All Stores';
+    
+    currentPresetType = 'day';
+    currentDayDate = new Date(todayNow);
+    currentFrom = formatYMD(currentDayDate);
+    currentTo = currentFrom;
+    updateDateLabel();
+    await setIrsPreset('year');
+    loadData(currentStore, currentFrom, currentTo);
+    
+    // Event listeners
+    const refreshBtn = document.getElementById('headerRefreshBtn');
+    if (refreshBtn) refreshBtn.addEventListener('click', refreshDashboard);
+    
+    const leftArrow = document.getElementById('leftArrowBtn');
+    if (leftArrow) leftArrow.addEventListener('click', () => shiftDateRange('left'));
+    
+    const rightArrow = document.getElementById('rightArrowBtn');
+    if (rightArrow) rightArrow.addEventListener('click', () => shiftDateRange('right'));
+    
+    const dateTrigger = document.getElementById('dateTriggerBtn');
+    if (dateTrigger) dateTrigger.addEventListener('click', openDateModal);
+    
+    const storeSelector = document.getElementById('storeSelectorBtn');
+    if (storeSelector) storeSelector.addEventListener('click', openStoreModal);
+    
+    const closeStore = document.getElementById('closeStoreModal');
+    if (closeStore) closeStore.addEventListener('click', closeStoreModal);
+    
+    const closeDate = document.getElementById('closeDateModal');
+    if (closeDate) closeDate.addEventListener('click', closeDateModal);
+    
+    const storeModal = document.getElementById('storeModal');
+    if (storeModal) storeModal.addEventListener('click', (e) => { if (e.target === storeModal) closeStoreModal(); });
+    
+    const dateModal = document.getElementById('dateModal');
+    if (dateModal) dateModal.addEventListener('click', (e) => { if (e.target === dateModal) closeDateModal(); });
+    
+    document.querySelectorAll('#dateModal .preset-option').forEach(opt => {
+        if (opt.dataset.preset !== 'custom') {
+            opt.addEventListener('click', () => selectDatePreset(opt.dataset.preset));
+        } else {
+            opt.addEventListener('click', () => selectDatePreset('custom'));
+        }
+    });
+    
+    const applyCustom = document.getElementById('applyCustomBtn');
+    if (applyCustom) applyCustom.addEventListener('click', applyCustomRange);
+    
+    document.querySelectorAll('.toggle-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+            document.querySelectorAll('.toggle-btn').forEach(b => b.classList.remove('active'));
+            btn.classList.add('active');
+            currentChartType = btn.getAttribute('data-chart-type');
+            if (lastChartResponseData) renderChartWithViewMode(lastChartResponseData);
+        });
+    });
+    
+    const viewModeSelect = document.getElementById('viewModeSelect');
+    if (viewModeSelect) {
+        viewModeSelect.addEventListener('change', function() {
+            currentViewMode = this.value;
+            if (lastChartResponseData) renderChartWithViewMode(lastChartResponseData);
+        });
+    }
+    
+    const downloadReport = document.getElementById('downloadReportBtn');
+    if (downloadReport) {
+        downloadReport.addEventListener('click', function() {
+            showSuccess('📊 Use the IRS Receipts PDF button above for IRS reports.');
+            setTimeout(() => { const sm = document.getElementById('successMsg'); if (sm) sm.style.display = 'none'; }, 3000);
+        });
+    }
+    
+    const receiptPdf = document.getElementById('receiptPdfBtn');
+    if (receiptPdf) {
+        receiptPdf.addEventListener('click', function() {
+            populateEmployeeDropdowns();
+            const irsModal = document.getElementById('irsReceiptModal');
+            if (irsModal) irsModal.classList.add('active');
+        });
+    }
+    
+    const closeIrs = document.getElementById('closeIrsModal');
+    if (closeIrs) {
+        closeIrs.addEventListener('click', () => {
+            const irsModal = document.getElementById('irsReceiptModal');
+            if (irsModal) irsModal.classList.remove('active');
+        });
+    }
+    
+    const irsModal = document.getElementById('irsReceiptModal');
+    if (irsModal) {
+        irsModal.addEventListener('click', (e) => { if (e.target === irsModal) irsModal.classList.remove('active'); });
+    }
+    
+    const irsTrigger = document.getElementById('irsStoreOptionTrigger');
+    if (irsTrigger) {
+        irsTrigger.addEventListener('click', function(e) {
+            e.stopPropagation();
+            const panel = document.getElementById('irsStoreSelectorPanel');
+            if (panel) panel.classList.toggle('open');
+        });
+    }
+    
+    document.addEventListener('click', function(e) {
+        const panel = document.getElementById('irsStoreSelectorPanel');
+        const trigger = document.getElementById('irsStoreOptionTrigger');
+        if (panel && trigger && !panel.contains(e.target) && !trigger.contains(e.target)) {
+            panel.classList.remove('open');
+        }
+    });
+    
+    document.querySelectorAll('[data-irs-preset]').forEach(btn => {
+        btn.addEventListener('click', async function() {
+            const preset = this.getAttribute('data-irs-preset');
+            if (preset === 'custom') {
+                await setIrsPreset('custom');
+                const customRange = document.getElementById('irsCustomRange');
+                if (customRange) customRange.style.display = 'block';
+            } else {
+                await setIrsPreset(preset);
+                const customRange = document.getElementById('irsCustomRange');
+                if (customRange) customRange.style.display = 'none';
+            }
+        });
+    });
+    
+    const generateIrs = document.getElementById('generateIrsPdfBtn');
+    if (generateIrs) generateIrs.addEventListener('click', generateIrsReceiptPDF);
+    
+    const sortSelect = document.getElementById('sortProductListSelect');
+    if (sortSelect) {
+        sortSelect.addEventListener('change', function() {
+            if (isDataLoaded) {
+                const receipts = rawReceiptsData || [];
+                const breakdown = buildProductBreakdownFromReceipts(receipts, productCategoryMap);
+                const prodDiv = document.getElementById('productsList');
+                if (prodDiv && breakdown.products) {
+                    const sortBy = this.value;
+                    const sortedProducts = [...breakdown.products];
+                    switch(sortBy) {
+                        case 'revenue': sortedProducts.sort((a, b) => (b.totalRevenue || 0) - (a.totalRevenue || 0)); break;
+                        case 'quantity': sortedProducts.sort((a, b) => (b.totalQuantity || 0) - (a.totalQuantity || 0)); break;
+                        case 'name': sortedProducts.sort((a, b) => (a.name || '').localeCompare(b.name || '')); break;
+                        case 'revenue_quantity':
+                            sortedProducts.sort((a, b) => {
+                                const revenueDiff = (b.totalRevenue || 0) - (a.totalRevenue || 0);
+                                if (revenueDiff !== 0) return revenueDiff;
+                                return (b.totalQuantity || 0) - (a.totalQuantity || 0);
+                            });
+                            break;
+                    }
+                    
+                    let h = '<table class="mini-table"><thead><tr><th>Product</th><th>Category</th><th>Qty</th><th>Paid</th><th>Free</th><th>Revenue (RM)</th></tr></thead><tbody>';
+                    let totalRev = 0, totalQ = 0, totalPaid = 0, totalFree = 0;
+                    sortedProducts.forEach(p => {
+                        const category = productCategoryMap[p.id] || p.category || 'Uncategorized';
+                        const revenue = p.totalRevenue || 0;
+                        const qty = p.totalQuantity || 0;
+                        const paid = p.paidQuantity || 0;
+                        const free = p.freeQuantity || 0;
+                        totalRev += revenue; totalQ += qty; totalPaid += paid; totalFree += free;
+                        const freeBadge = free > 0 ? ` <span class="badge-free">🎁 ${free} free</span>` : '';
+                        const paidBadge = paid > 0 ? ` <span class="badge-paid">💰 ${paid} paid</span>` : '';
+                        h += `<tr>
+                            <td><strong>${escapeHtml(p.name || '')}</strong>${freeBadge}${paidBadge}</td>
+                            <td><span class="badge">${escapeHtml(category)}</span></td>
+                            <td>${formatNumber(qty)}</td>
+                            <td>${formatNumber(paid)}</td>
+                            <td>${formatNumber(free)}</td>
+                            <td>${revenue === 0 ? 'RM 0.00' : formatMYR(revenue)}</td>
+                        </tr>`;
+                    });
+                    h += `<tr class="total-row"><td><strong>TOTAL</strong></td><td></td><td>${formatNumber(totalQ)}</td><td>${formatNumber(totalPaid)}</td><td>${formatNumber(totalFree)}</td><td>${formatMYR(totalRev)}</td></tr>`;
+                    h += '</tbody></table>';
+                    prodDiv.innerHTML = h;
+                }
+            }
+        });
+    }
+    
+    const downloadProductList = document.getElementById('downloadFullProductListBtn');
+    if (downloadProductList) downloadProductList.addEventListener('click', downloadFullProductList);
+});
+
+console.log('✅ IRS Dashboard initialized with dynamic stores from Supabase and pagination support');
+</script>
+</body>
+</html>
